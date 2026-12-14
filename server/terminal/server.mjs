@@ -1,0 +1,80 @@
+import { createServer } from 'node:http'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { extname, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { isProviderPath, relayRev9 } from '../rev9.mjs'
+import { relayWeb, webRoute } from '../web/relay.mjs'
+import { relayClient, readPublicPage } from '../web/node.mjs'
+import { makeDockerRuntime } from './runtime.mjs'
+import { attachTerminal } from './service.mjs'
+
+const root = fileURLToPath(new URL('../../dist/client/', import.meta.url))
+const port = Number(process.env.REV9_TERMINAL_PORT ?? '3019')
+const origin = process.env.REV9_TERMINAL_ORIGIN ?? ''
+const configDir = process.env.WEENY_DATA_DIR
+const secretPath = process.env.REV9_TERMINAL_PASSWORD_FILE ?? (configDir && resolve(configDir, 'terminal-password'))
+const password = secretPath ? await readFile(secretPath, 'utf8').then(value => value.trim(), () => '') : ''
+const runtime = makeDockerRuntime(process.env.REV9_TERMINAL_NETWORK ?? 'none')
+const types = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.zip': 'application/zip', '.png': 'image/png', '.ico': 'image/x-icon',
+}
+
+async function assets(req, res, url) {
+  if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405).end(); return }
+  const file = resolve(root, '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname))
+  const absoluteRoot = resolve(root) + sep
+  if (!file.startsWith(absoluteRoot)) { res.writeHead(404).end(); return }
+  const info = await stat(file).catch(() => null)
+  if (!info?.isFile()) { res.writeHead(404).end(); return }
+  res.writeHead(200, {
+    'Content-Type': types[extname(file)] ?? 'application/octet-stream',
+    'Content-Length': info.size, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
+    'Cache-Control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  })
+  if (req.method === 'HEAD') res.end()
+  else await pipeline(createReadStream(file), res)
+}
+
+const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, async (req, res) => {
+  try {
+    if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
+      res.writeHead(400).end()
+      return
+    }
+    const base = origin.startsWith('https://') ? origin : 'http://localhost'
+    const url = new URL(req.url, base)
+    if (url.pathname === '/health') { res.writeHead(200, { 'Cache-Control': 'no-store' }).end('ok'); return }
+    if (await terminal.route(req, res, url.pathname)) return
+    if (isProviderPath(url.pathname) || webRoute(url.pathname) || url.pathname === '/internal/web/read') {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      const internal = url.pathname === '/internal/web/read'
+      const request = new Request(internal ? new URL('/api/web/read', url) : url, {
+        method: req.method, headers: req.headers, signal: controller.signal,
+        ...(req.method === 'POST' ? { body: Readable.toWeb(req), duplex: 'half' } : {}),
+      })
+      const response = webRoute(url.pathname) || internal
+        ? await relayWeb(request, {
+          client: relayClient(request, process.env.REV9_WEB_RELAY_TOKEN), readPage: readPublicPage,
+          internal,
+        })
+        : await relayRev9(request)
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      if (response.body) await pipeline(Readable.fromWeb(response.body), res)
+      else res.end()
+      return
+    }
+    await assets(req, res, url)
+  } catch {
+    if (!res.headersSent) res.writeHead(400, { 'Cache-Control': 'no-store' })
+    if (!res.destroyed) res.end('Request could not be served.')
+  }
+})
+const terminal = attachTerminal(server, { origin, password, runtime })
+server.listen(port, '127.0.0.1', () => console.log('Rev9 Studio listening on port ' + port))

@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { registerHooks } from 'node:module'
+
+registerHooks({
+  resolve(name, context, next) {
+    return next(name.startsWith('.') && !/\.\w+$/.test(name) ? name + '.ts' : name, context)
+  },
+})
+const { runAutopilot, verification, workspaceVersion, PauseRun, runSummary } = await import('../src/agent/autopilot.ts')
+const { newRun, defaultConfig } = await import('../src/store/autopilot.ts')
+const { useWorkspace } = await import('../src/store/state.ts')
+const { enforceLimits, emptyUsage, LimitReached } = await import('../src/agent/budget.ts')
+const { newProfile } = await import('../src/providers/directory.ts')
+
+let id = 0
+const call = (name, input) => ({ type: 'tool_use', id: 'tool-' + ++id, name, input })
+const plan = () => call('setPlan', { steps: [{ action: 'Implement and test', target: 'main.js' }] })
+const edit = content => call('writeFile', { path: 'main.js', content })
+const check = () => call('runCheck', { name: 'Behavior check', language: 'javascript', code: 'throw new Error("test placeholder")' })
+const finish = (problems = '') => call('finishGoal', { problems })
+
+function scenario(rounds, options = {}) {
+  useWorkspace.setState({ files: { 'main.js': 'initial' }, folders: [], chat: [{ id: 'goal', role: 'user', text: 'Verify behavior' }] })
+  let current = newRun({ id: 'run', thread: 'goal', goalId: 'goal', detail: 'Standard', config: { ...defaultConfig, ...options.permissions } })
+  const signal = options.signal ?? new AbortController().signal
+  const start = () => runAutopilot({
+    goal: 'Verify behavior', signal, get: () => current, update: progress => { current = { ...current, ...progress } },
+    keys: ['test-key-123'], approve: options.approve ?? (async () => { throw Error('Unexpected approval') }),
+    runSandbox: options.execute ?? (async () => ({ ok: true, stdout: 'Assertions passed', stderr: '' })),
+    router: { planner: false, async request(_role, payload) {
+      const next = rounds.shift()
+      if (!next) throw new LimitReached('Round limit reached.')
+      const blocks = typeof next === 'function' ? next(payload) : next
+      return { blocks, stopReason: 'tool_calls' }
+    } },
+  })
+  return { start, current: () => current }
+}
+
+test('Autopilot plans, fixes a failure, verifies the same check, and records a summary', async () => {
+  let attempts = 0
+  const run = scenario([
+    [plan(), call('updateStep', { step: 1, status: 'running' }), edit('broken'), check()],
+    payload => {
+      assert.match(JSON.stringify(payload.messages), /Expected true/)
+      return [edit('fixed'), check(), call('updateStep', { step: 1, status: 'done' }), finish()]
+    },
+  ], { execute: async () => ++attempts === 1 ? { ok: false, stdout: '', stderr: 'Expected true' } :
+    { ok: true, stdout: 'Assertions passed. test-key-123', stderr: '' } })
+  const result = await run.start()
+  assert.equal(result.status, 'verified')
+  assert.equal(useWorkspace.getState().files['main.js'], 'fixed')
+  assert.equal(run.current().steps[0].status, 'done')
+  assert.doesNotMatch(run.current().checks[0].detail, /test-key-123/)
+  assert.match(runSummary(result.status, '', run.current(), undefined, await workspaceVersion()), /Passed.*Assertions passed/)
+})
+
+test('model claims, ordinary runs and stale checks cannot verify a goal', async () => {
+  const claim = scenario([[plan(), call('runCode', { language: 'javascript', code: '1' }), finish('No tests available')]])
+  assert.equal((await claim.start()).status, 'unverified')
+  const stale = scenario([[plan(), check(), edit('modified after check'), finish()]])
+  assert.equal((await stale.start()).status, 'unverified')
+  assert.equal(verification(stale.current().checks, await workspaceVersion()), false)
+})
+
+test('second identical error requires a new approach, third stops the task', async () => {
+  const run = scenario([[plan(), check()], [check()], payload => {
+    assert.match(JSON.stringify(payload.messages), /change approach/)
+    return [check(), edit('should not write')]
+  }], { execute: async () => ({ ok: false, stdout: '', stderr: 'Assertion failed' }) })
+  const result = await run.start()
+  assert.equal(result.status, 'limited')
+  assert.match(result.reason, /same failure occurred three times/)
+  assert.equal(useWorkspace.getState().files['main.js'], 'initial')
+})
+
+test('ordinary edits proceed directly, while deleting needs its own approval', async () => {
+  let approvals = 0
+  const run = scenario([[plan(), edit('changed'), call('deleteFile', { path: 'main.js' }), finish()]], {
+    approve: async request => {
+      approvals++
+      assert.equal(request.title, 'Delete workspace file')
+      return false
+    },
+  })
+  await run.start()
+  assert.equal(approvals, 1)
+  assert.equal(useWorkspace.getState().files['main.js'], 'changed')
+  const allowed = scenario([[plan(), call('deleteFile', { path: 'main.js' }), finish()]], { permissions: { allowDelete: true } })
+  await allowed.start()
+  assert.equal(useWorkspace.getState().files['main.js'], undefined)
+})
+
+test('pausing aborts the current execution before recording a check or starting the next tool', async () => {
+  const controller = new AbortController()
+  const run = scenario([[plan(), check(), edit('should not write')]], { signal: controller.signal, execute: async () => {
+    controller.abort(new PauseRun('Paused.'))
+    return { ok: true, stdout: '', stderr: '' }
+  } })
+  assert.equal((await run.start()).status, 'paused')
+  assert.equal(run.current().checks.length, 0)
+  assert.equal(useWorkspace.getState().files['main.js'], 'initial')
+})
+
+test('budget reserves before requests, reconciles usage, caps output and stops exhausted rounds', () => {
+  const config = newProfile('openai')
+  let usage = emptyUsage
+  const input = { system: 'test', messages: [], stream: true, max_tokens: 1000 }
+  const guard = enforceLimits({ rounds: 1, tokens: 512, seconds: 5 }, () => usage, next => { usage = next })
+  const attempt = guard(config, input)
+  assert.equal(usage.rounds, 1)
+  assert.equal(usage.tokens, 512)
+  assert.ok(attempt.payload.max_tokens < 1000)
+  const totals = useWorkspace.getState().tokens
+  useWorkspace.setState({ tokens: { input: totals.input + 150, output: totals.output + 200 } })
+  attempt.settle(true)
+  assert.equal(usage.tokens, 350)
+  assert.throws(() => guard(config, input), /round limit/)
+  const small = enforceLimits({ rounds: 2, tokens: 512, seconds: 5 }, () => usage, () => {})
+  assert.throws(() => small(config, input), /Token limit/)
+})
+
+test('resuming preserves the user’s edits to the paused workspace in the revert baseline', async () => {
+  const { preserveLaterEdits, compareTask, planRevert } = await import('../src/workspace/checkpoints.ts')
+  const before = { files: { 'code.js': 'original', 'notes.md': 'old' }, folders: [], active: 'code.js' }
+  const paused = { ...before, files: { 'code.js': 'working draft', 'notes.md': 'old' } }
+  const resumed = { ...before, files: { 'code.js': 'working draft', 'notes.md': 'human note' } }
+  const amended = preserveLaterEdits(before, paused, resumed)
+  const after = { ...resumed, files: { ...resumed.files, 'code.js': 'verified version' } }
+  const result = planRevert(compareTask('run', 1, 'completed', amended, after), after)
+  assert.deepEqual(result.next.files, { 'code.js': 'original', 'notes.md': 'human note' })
+  assert.deepEqual(result.conflicts, [])
+})
+
+test('limits account for provider usage even when it exceeds the estimate', () => {
+  let usage = emptyUsage
+  const p = newProfile('openai')
+  const budget = enforceLimits({ rounds: 3, tokens: 512, seconds: 5 }, () => usage, next => { usage = next })
+  const attempt = budget(p, { system: 'test', messages: [], stream: true, max_tokens: 1000 })
+  const totals = useWorkspace.getState().tokens
+  useWorkspace.setState({ tokens: { input: totals.input + 400, output: totals.output + 200 } })
+  assert.throws(() => attempt.settle(true), /above the token limit/)
+  assert.equal(usage.tokens, 600)
+})

@@ -1,0 +1,20 @@
+import type { GitHubSource } from '../github/repository'
+
+import type { UsageLedger } from '../usage/ledger'
+import type { Artifact } from '../artifacts/spec'
+
+export type FilesMap = Record<string, string>
+export type Chat = { id: string; role: 'user' | 'assistant'; text: string; webSources?: { title: string; url: string }[]; artifacts?: Artifact[] }
+export type PlanStep = { action: string; target: string }
+export type LogItem = { id: string; at: string; text: string; kind: 'ok' | 'warn' | 'error' | 'info' }
+export type TermItem = { id: string; text: string; kind: 'command' | 'stdout' | 'stderr' | 'meta' | 'ok' }
+
+export type Workspace = {
+  files: FilesMap; folders: string[]; active: string
+  usage?: UsageLedger
+  titles?: Record<string, string>
+  github?: GitHubSource
+  threads: Thread[]; chat: Chat[]; memory: string; summarized: number; tokens: { input: number; output: number }
+}
+
+type Thread = { chat: Chat[]; memory: string; summarized: number }

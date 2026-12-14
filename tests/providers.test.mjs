@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
+
+registerHooks({
+  resolve(name, context, next) {
+    return next(name.startsWith('.') && !/\.\w+$/.test(name) ? name + '.ts' : name, context)
+  },
+})
+const { adapterFor, readResponse } = await import('../src/providers/messages.ts')
+const { newProfile, persistDirectory, loadDirectory, checkedProfile, targetKey, removeTargets, routeTarget } = await import('../src/providers/directory.ts')
+const { createRouter, ConsentDenied } = await import('../src/providers/router.ts')
+const { providerFailure, ProviderError } = await import('../src/providers/errors.ts')
+const { relayRev9 } = await import('../server/rev9.mjs')
+const { CONNECTION_STORE, SESSION_KEY, modelStorageKey } = await import('../src/store/storage.ts')
+const { useWorkspace } = await import('../src/store/state.ts')
+const { compactContext } = await import('../src/agent/context.ts')
+
+function profile(provider, model = 'test-model') {
+  const p = newProfile(provider)
+  return { ...p, key: 'placeholder-' + p.id, model, prefs: { ...p.prefs, model, list: [{ id: model }, { id: 'other' }] } }
+}
+function directory(...profiles) {
+  return { profiles, active: profiles[0].id, roles: {}, fallbacks: [] }
+}
+const target = p => JSON.parse(targetKey(p))
+const payload = { system: 'system', stream: true, max_tokens: 100, messages: [{ role: 'user', content: 'test' }],
+  tools: [{ name: 'readFile', description: 'Read a file', input_schema: { type: 'object' } }] }
+const stream = events => events.map(event => 'data: ' + JSON.stringify(event)).join('\n\n')
+const delta = (data, stop = null) => ({ choices: [{ delta: data, finish_reason: stop }] })
+async function parse(p, input) {
+  let text = '', i = 0, o = 0
+  const response = typeof input === 'string' ? new Response(new ReadableStream({
+    start(controller) {
+      const bytes = new TextEncoder().encode(input.replaceAll('\n', '\r\n'))
+      for (let j = 0; j < bytes.length; j += 7) controller.enqueue(bytes.slice(j, j + 7))
+      controller.close()
+    },
+  }), { headers: { 'Content-Type': 'text/event-stream' } }) : Response.json(input)
+  const reply = await readResponse(p, response, part => text += part, (a, b) => { i += a; o += b })
+  return { ...reply, text, usage: [i, o] }
+}
+const fixture = provider => readFile(new URL('./fixtures/' + provider + '.sse', import.meta.url), 'utf8')
+function continuation(result, p) {
+  return adapterFor(p).body(p, { ...payload, messages: [
+    ...payload.messages, { role: 'assistant', content: result.blocks, replay: result.replay },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call0', content: 'output' }] },
+  ] }).messages
+}
+
+for (const [provider, expected, usage] of [
+  ['openai', 'Hello', [0, 0]], ['anthropic', 'Hello!', [25, 15]], ['deepseek', '?', [7, 11]],
+  ['openrouter', 'Done', [10, 6]], ['gemini', '', [0, 0]],
+]) test(provider + ' documented response over fragmented SSE', async () => {
+  const config = profile(provider)
+  const reply = await parse(config, await fixture(provider))
+  assert.equal(reply.text, expected)
+  assert.deepEqual(reply.usage, usage)
+  if (provider === 'gemini') {
+    assert.deepEqual(reply.blocks.map(b => b.input.location), ['Paris', 'London'])
+    const calls = continuation(reply, config).at(-2).tool_calls
+    assert.equal(calls[0].extra_content.google.thought_signature, '<SIGNATURE_A>')
+    assert.equal(calls[1].extra_content, undefined)
+    assert.doesNotMatch(JSON.stringify(continuation(reply, profile('gemini'))), /SIGNATURE_A|call0/)
+  }
+  if (provider === 'openrouter') {
+    assert.equal(reply.replay.message.reasoning_details[0].type, 'reasoning.text')
+    assert.doesNotMatch(JSON.stringify(reply.blocks), /sample/)
+  }
+})
+
+test('adapters translate schemas and use provider-specific token and streaming options', () => {
+  function body(name) { const p = profile(name); return adapterFor(p).body(p, payload) }
+  assert.equal(body('anthropic').tools[0].input_schema.type, 'object')
+  assert.equal(body('anthropic').system, 'system')
+  assert.equal(body('openai').tools[0].function.parameters.type, 'object')
+  assert.equal(body('openai').max_completion_tokens, 100)
+  assert.equal(body('openrouter').stream_options, undefined)
+  assert.equal(body('deepseek').max_tokens, 100)
+  assert.equal(body('gemini').stream_options.include_usage, true)
+  assert.equal(adapterFor(profile('rev9','claude-sonnet-4-6')).path, 'messages')
+  assert.equal(adapterFor(profile('rev9','gpt-5')).path, 'chat/completions')
+})
+
+test('DeepSeek tool reasoning is replayed on the same model only, even when arguments arrive in fragments', async () => {
+  const p = profile('deepseek')
+  const result = await parse(p, stream([
+    delta({ reasoning_content: 'private', tool_calls: [{ index: 0, id: 'call0', function: { name: 'readFile', arguments: '{"path":' } }] }),
+    delta({ reasoning_content: ' metadata', tool_calls: [{ index: 0, function: { arguments: '"a.ts"}' } }] }, 'tool_calls'),
+    { choices: [], usage: { prompt_tokens: 8, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 12 } } },
+  ]))
+  assert.deepEqual(result.usage, [8, 20])
+  assert.deepEqual(result.blocks[0].input, { path: 'a.ts' })
+  assert.equal(continuation(result, p).at(-2).reasoning_content, 'private metadata')
+  assert.equal(continuation(result, p).at(-1).tool_call_id, 'call0')
+  for (const dest of [profile('anthropic'), profile('deepseek'), { ...p, model: 'other' }]) {
+    const body = JSON.stringify(continuation(result, dest))
+    assert.doesNotMatch(body, /private|reasoning_content|call0/)
+    assert.match(body, /output/)
+  }
+})
+
+test('Anthropic signed thinking and JSON tool deltas stay intact, cumulative and cache totals counted once', async () => {
+  const p = profile('anthropic')
+  const result = await parse(p, stream([
+    { type: 'message_start', message: { usage: { input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'internal' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'signed' } },
+    { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', name: 'readFile', id: 'call0', input: {} } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '"a.py"}' } },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } },
+    { type: 'message_stop' },
+  ]))
+  assert.deepEqual(result.usage, [6, 9])
+  assert.equal(result.text, '')
+  assert.equal(result.blocks.length, 1)
+  assert.equal(result.blocks[0].input.path, 'a.py')
+  assert.equal(continuation(result, p).at(-2).content[0].signature, 'signed')
+  assert.doesNotMatch(JSON.stringify(continuation(result, profile('openai'))), /signed|internal/)
+})
+
+test('JSON completions, partial calls, stream errors and truncated responses', async () => {
+  const p = profile('openai')
+  assert.equal((await parse(p, { choices: [{ message: { content: 'a' }, finish_reason: 'stop' }] })).text, 'a')
+  assert.equal((await parse(profile('anthropic'), { content: [{ type: 'text', text: 'b' }], stop_reason: 'end_turn' })).text, 'b')
+  const calls = { tool_calls: [{ function: { name: 'readFile', arguments: '{' } }] }
+  assert.deepEqual((await parse(p, stream([delta(calls, 'length')]))).blocks, [])
+  await assert.rejects(parse(p, stream([delta(calls, 'tool_calls')])), /invalid tool arguments/)
+  await assert.rejects(parse(p, stream([delta({ content: 'unfinished' })])), /ended before/)
+  await assert.rejects(parse(profile('openrouter'), stream([delta({ content: 'part' }), { error: { code: 503 } }])), e => e.retryable)
+  await assert.rejects(parse(profile('anthropic'), stream([{ type: 'error', error: { type: 'overloaded_error' } }])), e => e.retryable)
+})
+
+test('one consent per connection across role changes and tasks, including automatic context summaries', async () => {
+  const a = profile('openai'), b = profile('anthropic')
+  const d = directory(a, b)
+  d.roles = { planner: target(a), coder: { ...target(a), model: 'other' }, summarizer: target(b) }
+  const events = [], consent = new Set()
+  const router = () => createRouter(d, consent, async info => { events.push('ask ' + info.title); return true },
+    new AbortController().signal, () => {}, async config => {
+      events.push('send ' + config.provider + ' ' + config.model)
+      return { blocks: [{ type: 'text', text: 'summary' }] }
+    })
+  await router().request('planner', payload)
+  await router().request('coder', payload)
+  useWorkspace.setState({ chat: Array.from({ length: 26 }, (_, i) => ({ role: 'user', text: String(i) })) })
+  await compactContext(router())
+  await router().request('chat', payload)
+  assert.deepEqual(events, ['ask Share workspace with OpenAI?', 'send openai test-model', 'send openai other',
+    'ask Share workspace with Anthropic?', 'send anthropic test-model', 'send openai test-model'])
+  assert.equal(useWorkspace.getState().memory, 'summary')
+})
+
+test('ordered fallback, abortable backoff, rollback, deduplication and sticky tool continuation', async () => {
+  const a = profile('openai'), b = profile('deepseek'), c = profile('gemini')
+  const d = directory(a, b, c)
+  d.fallbacks = [target(a), target(b), target(c)]
+  const events = []
+  const router = createRouter(d, new Set(), async info => { events.push(info.detail.split(' · ')[0]); return true },
+    new AbortController().signal, () => {}, async p => {
+      events.push(p.provider)
+      if (p.id === a.id) throw new ProviderError('limited', 429, false, 800)
+      if (p.id === b.id) throw new ProviderError('unavailable', 503)
+      return 'ok'
+    }, async ms => { events.push(ms) })
+  assert.equal(await router.request('coder', payload, undefined, () => events.push('rollback')), 'ok')
+  await router.request('coder', payload)
+  assert.deepEqual(events, ['coder', 'openai', 'rollback', 800, 'Fallback', 'deepseek', 'rollback', 1000, 'Fallback', 'gemini', 'gemini'])
+})
+
+test('declined fallback and cancellation during backoff send no data to the next provider', async () => {
+  const a = profile('openai'), b = profile('anthropic')
+  const d = directory(a, b)
+  d.fallbacks = [target(b)]
+  for (const cancel of [true, false]) {
+    const controller = new AbortController()
+    const sent = []
+    const route = createRouter(d, new Set([a.id]), async () => false, controller.signal, () => {},
+      async p => { sent.push(p.id); throw new ProviderError('busy', 503) }, async () => { if (cancel) controller.abort() })
+    await assert.rejects(route.request('chat', payload), e => cancel ? e.name === 'AbortError' : e instanceof ConsentDenied)
+    assert.deepEqual(sent, [a.id])
+  }
+})
+
+test('auth errors including disguised 5xx never trigger fallback, nor do other client errors', async () => {
+  const a = profile('openai'), b = profile('gemini')
+  const d = directory(a, b)
+  d.fallbacks = [target(b)]
+  for (const [status, error] of [[401, {}], [403, {}], [400, {}], [402, {}], [404, {}], [502, { code: 'invalid_api_key' }],
+    [503, { message: 'API key not valid' }], [429, { metadata: { raw: { status: 401 } } }], [0, { type: 'authentication_error' }]]) {
+    const failure = providerFailure(a, { error }, status)
+    const sent = []
+    const router = createRouter(d, new Set([a.id]), async () => true, new AbortController().signal,
+      () => {}, async p => { sent.push(p.id); throw failure }, async () => {})
+    await assert.rejects(router.request('coder', payload), failure)
+    assert.deepEqual(sent, [a.id])
+  }
+  assert.equal(providerFailure(a, 'busy', 429, '5').retryAfter, 5000)
+  assert.ok(!providerFailure(a, 'message ' + a.key, 500).message.includes(a.key))
+})
+
+test('legacy profile migration, same-provider isolation, scoped session credentials, route cleanup and disabled models', () => {
+  function storage() {
+    const data = new Map()
+    return { getItem: key => data.get(key), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) }
+  }
+  Object.defineProperty(globalThis, 'localStorage', { value: storage(), configurable: true })
+  Object.defineProperty(globalThis, 'sessionStorage', { value: storage(), configurable: true })
+  const a = profile('openai'), b = profile('openai', 'second')
+  localStorage.setItem(CONNECTION_STORE, JSON.stringify({ provider: a.provider, model: a.model, format: 'openai' }))
+  localStorage.setItem(modelStorageKey(a.endpoint), JSON.stringify({ ...a.prefs, pinned: [a.model] }))
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ base: a.endpoint, key: a.key }))
+  const d = loadDirectory()
+  const first = d.profiles[0]
+  assert.equal(first.key, a.key)
+  assert.equal(first.remember, true)
+  assert.deepEqual(first.prefs.pinned, [a.model])
+  assert.throws(() => checkedProfile(b, d.profiles), /different connection name/)
+  assert.throws(() => checkedProfile({ ...b, label: a.key }, d.profiles), /API keys/)
+  d.profiles.push(checkedProfile({ ...b, label: 'Second' }, d.profiles))
+  d.roles = { coder: target(b) }
+  d.fallbacks = [target(b), target(first)]
+  persistDirectory(d)
+  for (const key of [a.key, b.key]) assert.ok(!localStorage.getItem(CONNECTION_STORE).includes(key))
+  assert.ok(!sessionStorage.getItem(SESSION_KEY).includes(b.key))
+  const restored = loadDirectory()
+  assert.equal(restored.profiles[0].key, a.key)
+  assert.equal(restored.profiles[1].key, '')
+  assert.deepEqual(restored.roles, d.roles)
+  assert.deepEqual(removeTargets(restored, b.id), { roles: {}, fallbacks: [target(first)] })
+  first.prefs.hidden = [first.model]
+  assert.throws(() => routeTarget(d, first), /disabled/)
+  const saved = JSON.parse(localStorage.getItem(CONNECTION_STORE))
+  saved.profiles[0].endpoint = 'https://example.org/v1'
+  localStorage.setItem(CONNECTION_STORE, JSON.stringify(saved))
+  assert.equal(loadDirectory().profiles[0].key, '')
+  first.remember = false
+  persistDirectory(d)
+  assert.ok(!sessionStorage.getItem(SESSION_KEY))
+})
+
+test('relay preserves Retry-After and uses the correct authorization scheme', async () => {
+  for (const provider of ['anthropic', 'openai']) {
+    const path = provider === 'anthropic' ? 'messages' : 'chat/completions'
+    const request = new Request('https://example.org/api/' + provider + '/' + path, {
+      method: 'POST', headers: { 'x-api-key': 'sample', 'content-type': 'application/json' }, body: '{}',
+    })
+    const response = await relayRev9(request, async (_, init) => {
+      assert.equal(provider === 'anthropic' ? init.headers['x-api-key'] : init.headers.Authorization, provider === 'anthropic' ? 'sample' : 'Bearer sample')
+      return new Response('', { status: 429, headers: { 'Retry-After': '4' } })
+    })
+    assert.equal(response.headers.get('Retry-After'), '4')
+  }
+})
+
+test('credentials echoed across arbitrary chunk boundaries cannot be shown or used as tool input', async () => {
+  const p = profile('openai')
+  const reply = await parse(p, stream([delta({content: 'text ' + p.key.slice(0, 5)}), delta({content: p.key.slice(5) + ' end'}, 'stop')]))
+  assert.equal(reply.text, 'text [redacted] end')
+  assert.equal(reply.blocks[0].text, reply.text)
+  await assert.rejects(parse(p, stream([delta({tool_calls: [{id:'x', function:{name:'writeFile', arguments:JSON.stringify({content:p.key})}}]}, 'tool_calls')])), /credential/)
+})
+
+test('custom URL and format survive reload, invalid URLs are rejected, direct requests never use the relay', async () => {
+  const { transportURL } = await import('../src/providers/connection.ts')
+  const p = checkedProfile({ ...profile('custom'), endpoint: 'https://example.org/private/v1/messages', format: 'anthropic', useRelay: true }, [])
+  assert.equal(transportURL(p, 'messages'), 'https://example.org/private/v1/messages')
+  for (const endpoint of ['http://example.org', 'https://user:secret@example.org', 'https://example.org/v1?token=example'])
+    assert.throws(() => checkedProfile({ ...p, endpoint }, []))
+  persistDirectory(directory(p))
+  const stored = loadDirectory().profiles[0]
+  assert.equal(stored.key, '')
+  assert.equal(stored.endpoint, p.endpoint)
+  assert.equal(adapterFor(stored).path, 'messages')
+})
+
+test('full HTTP flow uses distinct keys, a streaming rate limit rolls back, and new consent precedes retry', async t => {
+  const a = profile('openrouter'), b = profile('anthropic')
+  const d = directory(a, b)
+  d.fallbacks = [target(b)]
+  const accepted = new Set()
+  const events = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const config = url.startsWith(a.endpoint) ? a : b
+    assert.ok(accepted.has(config.id))
+    assert.equal(config === a ? init.headers.Authorization : init.headers['x-api-key'], config === a ? 'Bearer ' + a.key : b.key)
+    assert.ok(!init.body.includes(a.key) && !init.body.includes(b.key))
+    events.push(config.provider)
+    return new Response(config === a ? stream([delta({ content: 'partial' }), { error: {code:429} }]) : await fixture('anthropic'), {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  })
+  const router = createRouter(d, accepted, async () => true, new AbortController().signal, () => {}, undefined, async ms => events.push(ms))
+  let shown = ''
+  await router.request('coder', payload, s => shown += s, () => { assert.equal(shown, 'partial'); shown = '' })
+  assert.equal(shown, 'Hello!')
+  assert.deepEqual(events, ['openrouter', 500, 'anthropic'])
+})

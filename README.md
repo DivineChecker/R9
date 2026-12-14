@@ -1,2 +1,278 @@
-# R9
-Rev9 Studio source code
+# Rev9 Studio
+
+Rev9 Studio is a chat-based coding assistant. Project files and code execution stay in the browser until you approve sharing relevant context. The coding agent defaults to Claude Sonnet 4.6 through Rev9 and supports OpenAI Chat Completions and Anthropic Messages APIs.
+
+## Start locally
+
+```sh
+npm ci
+npm run dev
+```
+
+## Connections and models
+
+Open the URL printed by Vite. Choose **Connection settings** in the sidebar or **Connections & routing** in the composer. Use **Enter key** for the existing Rev9 connection or **Add connection** to create another. Multiple accounts at the same provider need distinct names.
+
+1. Select a provider, verify the API base and format, enter the corresponding key and choose **Save & load models**. Model discovery sends credentials to the selected endpoint without any conversation or file content. Change a destination only if you trust it. This requires reentering the key and resets that connection's catalog and routes.
+2. Select **Models** on a connection to enable, hide or manually add model IDs. Some catalogs include media and embedding models. Choose a chat model with tool support for coding.
+3. Open the composer picker to search across providers. Pins are local to each group. Arrow keys and Enter choose a model, Escape closes the picker. The selected model applies wherever no role override is configured.
+4. In **Routing**, optionally assign a planner for Plan mode and an extra planning step before Code tasks, a coder for Code tasks or a summarizer for long chats. Ask always starts with the composer model. A disabled or missing routed model stops that route and asks you to update settings.
+5. Optionally add and reorder fallback models. Only HTTP 429, 5xx and equivalent provider stream errors qualify. Authentication failures stop routing, even when wrapped in a server error. Missing keys, denied consent, connection failures without HTTP status and invalid requests do not trigger fallback. Backoff starts at 0.5 seconds and doubles to 8 seconds. Longer Retry-After delays are respected up to two minutes, after which the request stops. Each distinct destination is tried once per request. Successful fallbacks stay selected for that role within the task. A new task starts at the configured primary.
+
+Consent applies to one connection across its models, roles and tasks until reload, disconnect or a change of credentials, destination, format or relay. First use through fallback or summarization also requires approval. Declining stops the task. Rejected partial responses are removed before retrying. Tools run only after a complete response. Completed tool results may go to an approved fallback as plain data. Private reasoning and signatures are kept only in the current task's protocol history for the originating connection and model.
+
+The existing settings and session keys are reused. The previous active profile, its per-base model preferences and matching tab credential migrate on first save. Keys are memory-only unless **Keep key for this browser tab** is checked separately for a connection. Session credentials are bound to its ID, provider and base URL. Reload restores profiles, roles and cached model lists, then refreshes catalogs for connections with keys. Opening the picker refreshes catalogs older than five minutes. Disconnect removes the key while preserving the profile.
+
+Use HTTPS or local HTTP for custom endpoints. Bare hosts default to `/v1`. Rev9 defaults to `https://api.rev9.top/v1`. Auto format uses Messages for Claude IDs and Chat Completions for other models. Choose an explicit format if the gateway always uses one protocol. The hosted relay is available only for the built-in destinations.
+
+For local development, the app also supports `VITE_ANTHROPIC_API_KEY` in `.env.local`. Vite exposes this variable in the client bundle. Use the in-app key field for hosted builds.
+
+## Source layout
+
+`src/main.tsx` loads the styles and mounts the app. The modules under `src/` are organized by responsibility.
+
+| Directory | Responsibility |
+| --- | --- |
+| `store/` | Zustand state, chat switching, browser persistence and storage types |
+| `agent/` | Task loop, tool definitions and execution, prompt construction and context summaries |
+| `providers/` | Connection settings, model discovery, API requests and streaming responses |
+| `sandbox/` | Isolated worker, browser runtime and simulated shell |
+| `workspace/` | Starter files, path validation, file operations, import validation and ZIP export |
+| `components/` | App and chat views, provider settings, model pickers and shared controls |
+
+Provider presets and the optional relay remain under `server/`. Keep `workerProgram` self-contained because the runner serializes it into a fresh worker. To check a source change, run `npm run check` followed by `npm run build`.
+
+## Autopilot
+
+Select **Autopilot** beside Code, Ask and Plan, describe a goal and send it. The agent updates the task list as it plans, edits and runs checks. Only goal checks that actually pass against the current workspace can verify the run. A failed check stays open until it passes on rerun. If the same failure repeats, the agent is asked to change approach. The third occurrence ends the run.
+
+Use **Settings** on the Autopilot panel to set model rounds, total tokens and active seconds. **Run limits** in the mode menu also applies these limits to regular chat tasks. Fallback requests count as rounds. The app reserves an estimate before each request and reconciles against reported usage. Exact counts depend on the provider's tokenizer and usage reporting. The provider may report more than the estimate after a request has already run.
+
+Autopilot can edit saved files and run isolated code without routine prompts. File deletion and Wikipedia searches need separate consent unless you enable the relevant setting before starting. An unsaved editor conflict always needs review, and each new model connection still asks for sharing consent.
+
+The app stores a starting checkpoint before edits. **Pause** interrupts the active stream or sandbox run. **Resume** uses the saved goal, check history, remaining budgets and current files. A reload leaves the run paused and may require reconnecting memory-only keys. **Stop** ends the run and keeps its changes available for review or revert. Read the summary for changed files, test results, open problems and accounted tokens. IndexedDB and browser storage must be available to resume across reloads.
+
+### Autopilot subagents
+
+Set **Concurrent subagents** in Autopilot settings to Off or a maximum of one, two, or three. In **Connections → Routing**, choose a connection and model for each role, or inherit the main coder model. Connections share one consent flow and the configured fallback order. A subagent waits before retrying a rate-limited final route once.
+
+Autopilot handles small or dependent tasks directly. For independent work, it can send several `spawnAgent(role, task, files, model?)` calls together. Assign exact paths, including test dependencies and any new files the agent should create. Explorer and reviewer can inspect assigned files. Tester can also run Python or JavaScript on its private snapshot. Coder can propose edits and deletions. A code run's generated files stay inside its sandbox. Subagents return a short report and have no delegation tool.
+
+Use **Agents** to see live steps, estimated token usage, and reports. A coder's proposed edits stay private until the main agent merges them. Merge refuses paths with conflicting saved changes or unsaved drafts. Autopilot reruns checks against the merged project before it can verify the goal. All agents share the same round, token, time, and estimated spending limits. **Pause** or **Stop** applies to the whole team. Completed merges survive a pause. Unmerged proposals are discarded when the run ends or the page reloads.
+
+## Agent web access
+
+Open **Response preferences → Web access settings** and enter a [Tavily API key](https://docs.tavily.com/documentation/api-reference/endpoint/search). Keys stay in tab memory. The optional auto-search preference survives a reload. Ask for something like “Find the Python unittest documentation and summarize TestCase assertions.” The first search asks for consent unless auto-search is enabled. Queries use public keywords from that task's prompt. Page reads ask separately before the first request to each origin, including redirects. The answer includes links under **Web sources**. The browser execution sandbox stays offline.
+
+**Run both tools locally or on Weeny.** Set `REV9_WEB_RELAY_TOKEN` in the Node server environment to a random value of at least 24 characters, restart the app, then enter the same value in **Self-hosted relay access token**. A Vite server bound to loopback can use `REV9_WEB_ALLOW_LOCAL=1 npm run dev -- --host 127.0.0.1` for development instead. The direct Node routes use the app's exact browser origin. On Weeny set `REV9_TERMINAL_ORIGIN` to the app's actual HTTPS origin and start the existing Node server. A static-only build has no web relay.
+
+**Hosted Sites.** Tavily search uses Sites sign-in. Page reading requires a private HTTP tunnel bound as `WEB_READER` (`CUSTOMER_HTTP_WEB_READER` at runtime) to the Node server running `server/terminal/server.mjs`. Put the same `REV9_WEB_RELAY_TOKEN` in the Site's server secrets and the Node environment. The hosted reader invokes `/internal/web/read` with that token. The hosted app reports an unavailable reader until the binding and secret are configured.
+
+The relay caps each hop at 10 seconds and pages at 512 KB, extracts up to 12,000 characters, and allows at most three redirects. It makes anonymous GET requests to public standard HTTP(S) ports, validates every DNS answer, and connects directly to a vetted IP while preserving the TLS hostname. It rejects private, special-use and cloud metadata addresses. Pages requiring login, JavaScript rendering, non-text formats, or unsupported encodings may be unavailable. The relay enforces 20 requests per authenticated client and 120 per server instance per minute, with up to eight concurrent requests. Tab tasks have their own 12-request cap. Web results are untrusted reference data and cannot grant tool permissions.
+
+## PDF and PowerPoint attachments
+
+Ask the agent for a PDF or editable PowerPoint deck. For example, request “Create a PDF in Hindi with a sample table and numbered pages” or “Create an Ocean theme PowerPoint with a chart and presenter notes.” Files appear under the reply with **Preview**, **Download**, and **Revise**. Preview follows the export's pagination. Revisions use the selected spec and create a new attachment. The original remains available in the chat.
+
+The agent uses structured `createPdf(spec)` and `createSlides(spec)` calls. The app validates the content and renders it directly in the browser. PNG and JPEG images are accepted from saved workspace paths. No code execution or remote image URLs are required. Layout wraps long text, continues overflowing tables with repeated headers, and adds linked sources from the task's web research. PDFs embed regular and bold Noto Sans and Noto Sans Devanagari, which cover Hindi, Latin, Greek, and Cyrillic text. The app reports unsupported glyphs so the agent can revise the document. Slides offer Paper, Midnight, and Ocean themes with editable tables, bar or line charts, and speaker notes.
+
+The export libraries load on demand. `pdf-lib` 1.17.1 writes the PDF, `@pdf-lib/fontkit` 1.1.1 shapes and embeds the fonts, and `regenerator-runtime` 0.14.1 supports fontkit's Indic shaper. `pptxgenjs` 4.0.1 writes native PowerPoint objects and chart worksheets. The bundled Noto fonts are covered by their [SIL Open Font License](public/artifact-fonts/OFL.txt).
+
+## Usage estimates and prices
+
+Expand **Task estimate** under a reply for a token and cost breakdown by provider. The footer's **Usage estimates** shows totals for the current project. Planning, context summaries, fallback attempts, and model calls made during coding are included. Older usage without recorded provider attribution appears separately.
+
+Open **Connections → Pricing** on a connection to see catalog rates or enter manual USD rates per million input and output tokens. A request fee is optional. Rev9 uses compatible catalog pricing when supplied and saves the applied estimate with each task. An unpriced request is marked separately from any known dollar subtotal.
+
+Set an optional **Estimated spending limit (USD)** in Autopilot settings. Autopilot checks each model attempt, caps output to fit the remaining estimate, and stops when a price is missing or there is too little budget for the next request. A zero-dollar cap permits explicitly free models. The cap applies to the task and carries through pauses and resumes. Provider-reported tokens replace reservations when available, and interrupted requests can retain reserved estimates. Provider billing may differ because of tokenization, caching, reasoning, tier pricing, and fees.
+
+## System instructions
+
+The shared `systemInstructions` in `src/agent/prompts.ts` apply to every task across providers. Code can modify files and run checks. Ask and Plan stay read-only. The internal history summary has a separate prompt. The simulated shell cannot run npm, so run `npm run check` and `npm run build` in a local checkout to verify changes to Rev9 Studio.
+
+## Workspace panel
+
+The **Workspace** button opens the tool panel beside the chat on wide screens and fills the workspace on narrow screens. Open a file in **Files** to show the editor. **Editor** appears when the project has files, **Preview** when a saved HTML page is available, and **Terminal** is always available. Code execution opens **Terminal → Output** automatically. The same tab contains the separate Weeny shell.
+
+Use Left and Right or Home and End to move between workspace tabs. Press Escape from the panel controls to close the panel. In the connected Linux shell, Shift+Escape returns focus to its controls. Open the workspace menu for checkpoint history and storage details.
+
+## Python packages
+
+Python runs and Python tests include NumPy 2.0.2, pandas 2.2.3, Matplotlib 3.8.4, and Pillow 10.2.0 (`import PIL`), plus their pinned dependencies. Import them directly in Python. Matplotlib uses the Agg backend so plots can be saved to workspace files.
+
+Both builds copy the verified wheels and a restricted Pyodide lockfile into `dist/client/runtime/`. The app loads those assets from its own origin before handing them to the isolated worker. Python code runs with network access disabled and the package set is fixed. See [wheel provenance](vendor/pyodide/README.md).
+
+## Tests
+
+Open **Workspace → Tests** to discover saved Python unittest files and JavaScript test files. Select **Run** beside a file or **Run all** to run the listed files in order. Expand **Output** to inspect each result. Runs use a snapshot of the saved project, and the panel marks results when the saved workspace changes. The terminal also records test output.
+
+- Python discovery matches `test*.py`, `*_test.py`, and files that import unittest and reference `TestCase`. It collects tests with Python's standard library even when the file has no main guard.
+- JavaScript discovery matches test and spec names such as `math.test.js`, `math.spec.mjs`, and `test.cjs`, plus JavaScript files under `__tests__`. The browser runner supports standalone assertions, synchronous and asynchronous `test` and `it` callbacks, `describe`, local modules, and a subset of `node:test` and `node:assert/strict`. Node APIs, external packages, and circular ES module imports require a separate runtime.
+- **Fix with agent** opens a Code-mode draft with the failed test path, diagnostic output, and the arguments for rerunning the same harness. Review the draft, then send it. The provider consent flow still applies.
+
+## Edit workspace files
+
+Select **Workspace → Editor** or open a text file under **Files**. Select more files to open tabs. Switch to **Chat** and back without losing drafts. CodeMirror 6 loads on demand with syntax highlighting for Python, JavaScript, TypeScript, JSX, TSX, JSON, Markdown, HTML, CSS, YAML and shell scripts. Other text opens as plain text. Binary files remain download-only.
+
+- **Ctrl/Cmd+F** opens Find and Replace for the active file. Use **Replace** or **Replace all** and press **Esc** to close the panel.
+- **Ctrl/Cmd+S** or **Save** saves the active tab. An orange dot marks unsaved edits. Closing an edited tab offers Save, Discard edits and Cancel. Save drafts before refreshing or leaving the page.
+- The editor download button saves the current draft subject to credential filtering. The agent, file references, sandbox, and project ZIP use saved files.
+- If an agent proposes a different version of an edited file, compare the line diff. **Keep my edits** preserves your unsaved draft and blocks further agent changes to that path for this task. **Use agent version** saves the agent version and replaces the draft. Deleting an edited file also requires explicit approval.
+- Clean tabs refresh automatically. If importing, reverting or accepting a sandbox file changes the saved version underneath a draft, saving prompts you to review the newer version first.
+
+To try a conflict, edit src/main.py, leave it unsaved and switch to Chat. In Code mode, ask the agent to change src/main.py using writeFile. Select **Keep my edits**, return to the editor and save.
+
+## Web preview
+
+Open **Workspace → Preview** to render a saved HTML entry. The preview resolves linked workspace stylesheets, scripts, relative JavaScript module imports and common local image and font assets. It runs directly in the browser. Framework build steps, bare package imports and external resources are outside the preview's scope.
+
+Use the toolbar to interact with the page, select an element or edit plain text. **Save text** updates the matching HTML source and keeps surrounding markup. Save any unsaved draft in the editor first. For nested markup, dynamically rendered elements or styling changes, describe the edit and choose **Send to chat**. Review the drafted request and send it through the normal agent flow.
+
+The renderer runs inside an iframe sandbox with an opaque origin. Its content security policy blocks network connections and external resources. An outer frame constrains navigation. The terminal receives bounded console output, uncaught errors, promise rejections and policy warnings. The agent can call `readPreviewConsole` to read the latest captured output. Closing the preview stops execution and leaves those diagnostics available until you open a new preview.
+
+## Weeny Linux terminal
+
+Switch to **Workspace → Terminal → Linux shell** for a real Bash PTY on a private Weeny deployment of Rev9 Studio. Copy the deployment's HTTPS URL into Linux shell on the existing hosted site to open it in a separate tab. The Weeny copy includes the same workspace editor, browser preview and API relay. Browser files are origin-specific, so use the existing ZIP export and import to move a project between the two sites.
+
+### Deploy to an existing Weeny server
+
+Use a private SSH session on your own server with Node 24, Python 3 on the host for the PTY bridge, Docker with socket access for the Weeny app process, and curl for the health check. Weeny's [Docker setup recipe](https://weeny.cloud/recipes/code-server) covers Docker installation. The provided Dockerfile uses a pinned Node image and installs Python and its virtual environment tools from Debian for work inside the shell.
+
+From the extracted Rev9 Studio source, sign in with the Weeny CLI and deploy to your existing server. These commands do not provision a new server.
+
+```sh
+npx --yes weeny-cloud@0.19.2 login
+npx --yes weeny-cloud@0.19.2 push . rev9-studio-terminal --build "npm ci && npm run build && docker build -t rev9-workspace:2026-12 server/terminal" --health "curl -fsS http://127.0.0.1:3019/health" -- node server/terminal/server.mjs
+npx --yes weeny-cloud@0.19.2 ssh "weeny expose rev9-studio-terminal 3019 --private"
+```
+
+In a private SSH session, run the setup script and configure the exact origin that `weeny expose` returned.
+
+```sh
+sh /apps/rev9-studio-terminal/current/server/terminal/setup-password.sh
+weeny env rev9-studio-terminal REV9_TERMINAL_ORIGIN=https://your-rev9.onweeny.com
+```
+
+Read `/data/rev9-studio-terminal/terminal-password` in that private SSH session and enter it in **Linux shell**. The app runs on the localhost port, expects an exact HTTPS origin for terminal requests, and uses a secure HttpOnly session cookie. Keep the Weeny route private. A different host data directory can be configured with `REV9_TERMINAL_PASSWORD_FILE`. A new passphrase takes effect after restarting the server.
+
+### Use the shell
+
+- Select **Start shell** to run Bash, Node, npm, Python, or Git. The shell is non-root in a disposable resource-limited container. Files in `/workspace` stay in a dedicated Docker volume across reconnects and app deployments.
+- **Copy workspace** sends eligible saved files into a new remote directory after confirmation. Rev9 filters recognized secrets first. Shell edits stay on Weeny, and the browser editor uses its own saved workspace.
+- Networking for the terminal is off by default. On an owner-only deployment running trusted code, set `REV9_TERMINAL_NETWORK=bridge` with `weeny env` to allow package downloads and other outbound requests. This does not change the browser sandbox or publish container ports.
+- **Disconnect** ends the shell and keeps its files. **Hide terminal** keeps the connection open. There is one active shell per app, with a 15-minute idle timeout and a one-hour session limit.
+
+No model tool controls the remote shell. The existing `readPreviewConsole` tool reads browser preview diagnostics.
+
+## Workspace storage
+
+Rev9 stores saved workspace files, folders, chats and session context in IndexedDB. Existing workspaces are copied on first open. Rev9 reads the committed copy back before marking the migration verified and removing the unchanged localStorage copy. A failed migration leaves the original in place. Browser preferences and connection settings still use their existing storage. Each project keeps its own files, folders, chats, summaries, token counts, and checkpoint history in IndexedDB.
+
+Open **Workspace → Workspace menu → Workspace storage** to see the most recent saved snapshot size and the browser's estimated site usage and quota. The workspace size measures its serialized content. The site estimate can include other data, such as checkpoints, and varies by browser.
+
+If a save fails, use **Retry save** after freeing space or fixing browser permissions. Rev9 keeps unsaved changes in the open tab. If another tab saved first, download your changes before reloading. When IndexedDB fails to open, **Work temporarily** lets you use the previous workspace if it can be read. Temporary changes need to be downloaded before reloading.
+
+## Projects
+
+Open the named project at the top of the sidebar to switch projects. Choose **New project** to start empty, or **Import project** to review and import files, a folder, or a ZIP into a new project. Use the row buttons to rename, duplicate, or delete a project. Deletion requires confirmation.
+
+On the first open after updating, the existing workspace becomes **Workspace**, with its saved chats, summaries, checkpoints, and any paused Autopilot run. **Duplicate** copies saved files, chats, summaries, and checkpoints. A paused run can be resumed from its original project. Unsaved editor and composer drafts stay with their project in the current tab. Pause or finish an active agent task before switching.
+
+## GitHub branches and pull requests
+
+Open **Projects → Import from GitHub** and enter a GitHub repository and branch. Leave the branch blank to import the default branch. Review the skipped files before importing. The new project tracks the exact imported commit. Import supports up to 500 UTF-8 text files and 8 MiB, within a tree of up to 10,000 entries.
+
+For the GitHub fine-grained token, select the single repository. Grant **Contents** read access for importing or read and write for pushing. Add **Pull requests** read and write only if you want to open a pull request from Rev9. The token is sent directly to GitHub's API and is cleared when its dialog closes.
+
+Save your edits and open **Workspace → Workspace menu → Push to GitHub**. Enter a new branch name and commit message. Review the diff, including any exclusions, then select **Approve and push**. Rev9 creates one commit on a brand-new branch. It rechecks the default branch and rejects existing branch names. The imported branch must still point to the original commit when you approve. Skipped remote files stay in the Git tree. Credentials, binaries, conflicting paths, and GitHub Actions workflow changes are excluded from pushes.
+
+Once the new branch is confirmed, you can enter a pull request title and description and select **Open pull request**. The pull request targets the imported branch.
+
+## Run and export
+
+In **Code** mode, ask the agent to run Python, JavaScript or a simulated shell command. Review results in **Agent activity**. Python runs from a copy of the workspace with its standard library. JavaScript supports async scripts with `workspace.readFile()` and `workspace.listFiles()`. Both run with network access disabled. The simulated shell supports a small set of commands listed by `help`.
+
+The agent asks before deleting files, running shell commands, or sending a Wikipedia search query. Sharing consent is separate for each connection. Workspace files and chat persist in the browser. Expand **Files** to edit files or download a saved file using its row button. The workspace file picker also supports individual downloads. **Download project ZIP** saves the workspace files and folders.
+
+### Chat controls
+
+Label fenced code blocks with a language such as `js`, `ts`, `python`, or `html` to see syntax highlighting after the response finishes. **Copy** and **Download** use the original code.
+
+Select **Edit** below your message, then **Resend**, or select **Regenerate** below an agent reply. The new branch starts from that turn and uses the current workspace. The original conversation stays available in **Chats**. Use the pencil or trash button beside a chat and confirm in the dialog to rename or delete it.
+
+### Download files and chat
+
+- Open a project file and choose **Download file**. Use **Select files to download** next to Files or the composer’s **+** button to select several paths and choose **Download ZIP**. The ZIP keeps the paths relative to the workspace.
+- Each chat code block has **Copy** and **Download**. Code downloads use the language for the file extension and default to plain text. **Export current chat as Markdown** next to Chats includes only the visible conversation’s user and assistant messages.
+- Downloads exclude connection settings and filter all loaded connection keys and the build-time key, common credential patterns and sensitive paths such as .env and private key files. A binary file containing a recognized credential is excluded. Review untrusted content before sharing. Arbitrary secrets embedded in encoded or encrypted data cannot be reliably identified.
+
+### Review sandbox output
+
+Ask the agent in Code mode to run either of these snippets.
+
+~~~python
+from pathlib import Path
+Path("report.txt").write_text("Generated locally", encoding="utf-8")
+~~~
+
+~~~js
+workspace.writeFile("out/report.json", JSON.stringify({ ok: true }))
+console.log(workspace.readFile("out/report.json"))
+~~~
+
+Python captures new and modified regular files under /project. JavaScript can pass a string or Uint8Array to workspace.writeFile. Writes are visible to the running script. Each subsequent run starts from the accepted project. Sandbox deletions, links and outside paths never modify the project.
+
+Open **Review changes** above the conversation. Choose a run, expand a path for a line diff and select files to accept, download as a ZIP or discard. The arrow beside each path downloads that file alone. Downloads leave the review open. Acceptance checks for later workspace edits and asks before replacing them. Pending files stay in memory across chats and disappear on reload. A failed run can leave partial files. Stopped or timed-out workers cannot return results.
+
+Both the worker and host enforce limits. The pending queue holds up to 500 files or 8 MiB of file data. Each workspace record allows 750,000 characters. Binary files use a tagged base64 string within that limit, allowing about 549 KiB per binary file. Downloads and later runs restore the original bytes. Binary files do not have text diffs.
+
+## Import project files
+
+Open **+ → Import files, folders or ZIP** in the composer and choose **Files or ZIPs** or **Folder**. You can also drop a selection onto the chat window. Folders keep their root name. Top-level ZIP files expand directly into the workspace, preserving their internal paths. Folder pickers may omit empty directories. Dropping a folder or importing a ZIP preserves explicit directory entries.
+
+Review new files, folders, conflicts and skipped paths before committing. Existing files stay untouched unless you check **Overwrite** and select **Import & overwrite**. Cancel discards the entire review. Import does not execute files or contact a provider. Only import files you want in the saved workspace, including future exports and agent context.
+
+- Imports support UTF-8 text and standard stored or deflated ZIP entries. Binary files, nested archives, excluded directories (.git and node_modules), unsafe paths and unsupported entries are listed with a reason.
+- The batch allows 500 candidate files, 8 MiB of expanded content, 16 MiB of ZIP input, 1,000 new folders and 10,000 scanned entries. The usual 750,000-character limit applies per file. Invalid archives and batch limit failures leave the workspace unchanged.
+- To test, import a ZIP with a new file, a modified copy of src/main.py and a binary file. Confirm the skipped reason, select **Import new only**, then check both files in **Files**.
+
+## API adapters and response fixtures
+
+`src/providers/adapters/` contains one adapter for each supported wire format. Both parse JSON and fragmented server-sent events. `tests/fixtures/` records reduced examples from the linked documentation, with unrelated fields removed and identifiers or private text replaced. No production traffic or credentials were recorded. The tests also construct synthetic error, signature, tool and usage sequences and mock the HTTP transport.
+
+| Provider | Protocol and sample coverage |
+| --- | --- |
+| [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | Chat Completions delta and stop events, indexed tool calls and optional final usage. Reasoning token details are part of the total. |
+| [Anthropic](https://platform.claude.com/docs/en/build-with-claude/streaming) | Messages start, text, cumulative usage and stop events. Tests add partial tool JSON, thinking signatures and cache counts. |
+| [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion) | Chat Completions tail with usage and DONE. Tests add [reasoning replay](https://api-docs.deepseek.com/guides/thinking_mode) on tool calls. |
+| [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) | Chat Completions reasoning detail sample with a synthetic final usage event. Handles [in-stream errors](https://openrouter.ai/docs/api/reference/streaming). |
+| [Gemini](https://ai.google.dev/gemini-api/docs/openai) | Google OpenAI compatibility endpoint. The [parallel call sample](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures) is wrapped in a completion event. Its signature stays on the first call. Native generateContent is outside the supported formats. |
+| Custom and Rev9 | Use the configured protocol. Nonstandard fields or native provider endpoints may require another adapter. |
+
+For a manual check, add two accounts and configure a coder on one and a fallback on the other. Use a controlled test endpoint that responds with 429, confirm the second approval appears before retrying and try denying it. Repeat with 401 to confirm the second connection is never contacted for generation. Reload to check that only opted-in credentials remain.
+
+## Task checkpoints
+
+Each approved task starts with an in-memory snapshot of the current workspace files and folders. On completion, failure or cancellation, the app saves the before and after contents of changed paths and folder changes in IndexedDB. This keeps the last 20 tasks across all chats in each project, including tasks with no changes. Closing the tab during an active task can interrupt recording.
+
+Use **Review changes** beneath a task to inspect its file list and diffs. **Revert** in the task summary targets the remaining changes from that task. The file list also offers per-file reverts. Open **Workspace → Workspace menu → Checkpoint history** to browse earlier tasks. Both show a confirmation and identify any later edits that would be lost. Unrelated files and nonempty folders are preserved. Conflicting file and folder paths block the operation.
+
+If checkpoint storage is unavailable or full, recent checkpoints stay available in the open tab. Free space and use **Retry** before reloading. If the workspace itself cannot be saved, use **Download ZIP** to keep the current files. The ZIP omits checkpoint history.
+
+Run the provider, routing, editor, checkpoint, import, sandbox and export tests with Node 22.15+ or Node 24.
+
+```sh
+node --experimental-strip-types --test tests/*.test.mjs
+```
+
+## Build
+
+```sh
+npm run build
+```
+
+The hosted build outputs static assets to `dist/client/` and an optional same-origin relay to `dist/server/`. The relay forwards discovery and generation requests to the fixed provider URLs in `server/providers.mjs`. It streams responses without saving keys or workspace data. Vite exposes the same routes during development.
+
+Run `npm run build:static` for a static-only deployment and serve `dist/client/`. Custom endpoints and static-only builds connect directly and require providers that allow browser requests from the app's origin. Both builds include the Pyodide runtime.
+
+Provider marks are bundled from LobeHub Icons under the MIT license.
