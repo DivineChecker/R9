@@ -1,8 +1,9 @@
-import { CodeXml, Database, Ellipsis, FileDiff, FlaskConical, Github, History, Play, Terminal as TerminalIcon, X } from 'lucide-react'
+import { ChartNoAxesColumnIncreasing, CodeXml, Database, Ellipsis, FileDiff, FlaskConical, Github, History, Play, Terminal as TerminalIcon, X } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useRuntime } from '../store/state'
 import { CheckpointHistory } from './Checkpoints'
 import { PendingFiles } from './PendingFiles'
+import { ProjectUsage } from './Usage'
 import { StorageDetails } from './WorkspaceStorage'
 import { WorkspaceDivider } from './WorkspaceDivider'
 import { IconButton } from './common'
@@ -55,7 +56,7 @@ export function WorkspacePanel(props: Props) {
     openSource, requestEdit, requestFix, pushToGitHub, terminalView, setTerminalView } = props
   const tabs = allTabs.filter(item => item.id === 'editor' ? hasFiles : item.id === 'preview' ? hasHtml : true)
   const [menu, setMenu] = useState(false)
-  const [dialog, setDialog] = useState<'history' | 'storage' | 'pending' | null>(null)
+  const [dialog, setDialog] = useState<'history' | 'storage' | 'usage' | 'pending' | null>(null)
   const [previewStarted, setPreviewStarted] = useState(false)
   const [shellStarted, setShellStarted] = useState(false)
   const options = useRef<HTMLDivElement>(null)
@@ -124,6 +125,7 @@ export function WorkspacePanel(props: Props) {
           {menu && <div className="workspace-menu" id="workspace-actions-menu">
             <button type="button" onClick={() => { setMenu(false); setDialog('history') }}><History size={16} />Checkpoint history</button>
             <button type="button" onClick={() => { setMenu(false); setDialog('storage') }}><Database size={16} />Workspace storage</button>
+            <button type="button" onClick={() => { setMenu(false); setDialog('usage') }}><ChartNoAxesColumnIncreasing size={16} />Usage estimates</button>
             {pushToGitHub && <button type="button" onClick={() => { setMenu(false); pushToGitHub() }}><Github size={16} />Push to GitHub</button>}
             {pending > 0 && <button type="button" onClick={() => { setMenu(false); setDialog('pending') }}><FileDiff size={16} />Sandbox outputs</button>}
           </div>}
@@ -164,6 +166,7 @@ export function WorkspacePanel(props: Props) {
     </div>
     {dialog === 'history' && <CheckpointHistory busy={busy} close={closeDialog} />}
     {dialog === 'storage' && <StorageDetails close={closeDialog} />}
+    {dialog === 'usage' && <ProjectUsage close={closeDialog} />}
     {dialog === 'pending' && <PendingFiles closeDialog={closeDialog} busy={busy} notify={notify} />}
   </aside>
 }

@@ -291,8 +291,6 @@ kbd { font: inherit; }
 }
 .task-starters svg { color: #b2b1ac; }
 .task-starters button:hover { color: #f6f5f0; border-color: #686864; background: #30302d; }
-.home-foot { flex: none; min-height: 44px; padding: 8px 12px 17px; gap: 6px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #a3a29c; }
-.home-foot span { color: #757571; padding: 0 4px; }
 .conversation .chat-scroll { padding: 8px max(28px, (100cqw - 800px) / 2) 18px; scrollbar-color: #44443f transparent; }
 .conversation .chat-message { background: none; border: 0; font-size: 16px; line-height: 1.65; margin: 18px 0; padding: 5px 0; }
 .conversation .chat-message.user { width: fit-content; max-width: 85%; margin-left: auto; padding: 12px 18px; background: #343432; border-radius: 20px; }
@@ -306,7 +304,7 @@ kbd { font: inherit; }
 .conversation .plan { background: #30302e; border-color: #494945; font-size: 14px; padding: 16px; margin: 8px 0; }
 .conversation .plan span, .conversation .plan > div, .conversation .thinking { color: #dfb29c; font-size: 14px; }
 .conversation .thinking i { background: var(--orange); }
-.follow-up { flex: none; margin: 0 auto; width: min(890px, calc(100% - 56px)); }
+.follow-up { flex: none; margin: 0 auto max(12px, env(safe-area-inset-bottom)); width: min(890px, calc(100% - 56px)); }
 .home-shell :is(.modal,.toast) { border-color: #484844; background: #2b2b29; color: #f2f0ec; padding: 22px; border-radius: 17px; }
 .home-shell .toast { padding: 10px 15px; border-radius: 10px; font-size: 14px; }
 .home-shell .modal::backdrop { background: #0b0b0a99; }
@@ -348,7 +346,6 @@ kbd { font: inherit; }
   .mode-list { left: -30px; }
   .chat-head { padding-inline: 18px; height: 58px; }
   .home-center { padding: 20px 15px 7vh; }
-  .home-foot { padding-bottom: 12px; font-size: 12px; }
   .home-model { padding-left: 8px; }
   .task-starters button { font-size: 13px; height: 36px; gap: 6px; }
   .follow-up { width: calc(100% - 24px); }
@@ -712,7 +709,6 @@ kbd { font: inherit; }
 .quick-group button:hover { text-decoration: underline; }
 .quick-row { scroll-margin-top: 36px; }
 .quick-note { flex: none; }
-.home-foot { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 .autopilot-panel { margin: 0 auto 12px; padding: 11px 14px; width: min(890px, calc(100% - 28px)); flex: none; background: #2c2c29; border: 1px solid #494944; border-radius: 12px; font-size: 14px; }
 .autopilot-heading, .autopilot-heading strong, .autopilot-buttons { display: flex; align-items: center; gap: 8px; }
@@ -993,8 +989,6 @@ kbd { font: inherit; }
 .github-skipped li span, .github-skipped-controls span { font-size: 12px; color: #aaa69e; }
 .github-skipped-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 
-.home-usage { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-underline-offset: 3px; color: inherit; }
-.home-usage:hover { color: #f0a889; }
 .task-estimate { margin: 0 0 12px; color: #bfbab1; font-size: 12px; }
 .task-estimate summary { cursor: pointer; padding: 6px 0; }
 .usage-providers { list-style: none; display: grid; gap: 6px; padding: 0; margin: 7px 0; }

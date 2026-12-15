@@ -24,7 +24,6 @@ import {
   ScanText,
   Search,
   Settings,
-  ShieldCheck,
   SlidersHorizontal,
   Square,
   SquarePen,
@@ -46,10 +45,9 @@ import { binary } from '../workspace/content'
 import { useDownloads } from './Downloads'
 import { Skills } from './Skills'
 import { ImportWorkspace } from './ImportWorkspace'
-import { ProjectUsage } from './Usage'
 import { Projects } from './Projects'
 import { StorageWarning } from './WorkspaceStorage'
-import { flushWorkspace, useProjects, useWorkspaceStorage } from '../store/workspaceStorage'
+import { flushWorkspace, useProjects } from '../store/workspaceStorage'
 import { FileIcon, IconButton, Modal, RevMark } from './common'
 
 import { WorkspacePanel, type TerminalView, type WorkspaceTab } from './WorkspacePanel'
@@ -72,10 +70,10 @@ const shortcuts = [
   { title: 'Plan a feature', icon: ListChecks, mode: 'Plan', draft: 'Create an implementation plan for this feature: ' },
 ] as const
 
-export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, stop, job, showSettings, providerLabel, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
+export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
   options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
   setDraft: (value: string) => void; send: (event: FormEvent) => void; stop: () => void; job: string
-  showSettings: () => void; providerLabel: string; composer: RefObject<HTMLTextAreaElement | null>
+  showSettings: () => void; composer: RefObject<HTMLTextAreaElement | null>
   connectionPrompt: ReactNode; openWebSettings: () => void
   previewKeys: string[]; runPanel: ReactNode; pausedThread: string | undefined; openLimits: () => void
   transcript: ReactNode; notify: (message: string) => void
@@ -83,7 +81,6 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
   const download = useDownloads()
   const { chat, threads, files, titles, github } = useWorkspace()
   const { chatEpoch, log, terminal: output } = useRuntime()
-  const storagePhase = useWorkspaceStorage(state => state.phase)
   const editing = useEditor(state => state.visible)
   const editorPath = useEditor(state => state.current)
   const unsaved = useEditor(state => state.tabs.some(dirtyTab))
@@ -408,7 +405,6 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
           </button>)}</div>
         </div>
       </div>}
-      <footer className="home-foot"><ShieldCheck size={14} />{storagePhase === 'saving' ? 'Saving…' : storagePhase === 'error' ? 'Storage needs attention' : 'Saved to IndexedDB'}<span>·</span><ProjectUsage /><span>·</span>Powered by {providerLabel}</footer>
       </section>
       <WorkspacePanel key={chatEpoch} showPreview={() => { selectWorkspaceTab('preview'); setWorkspaceOpen(true) }} open={workspaceOpen} tab={tab} select={selectWorkspaceTab} close={closeWorkspace} hasFiles={hasFiles}
         hasHtml={hasHtml} editorPath={editorPath} unsaved={unsaved} busy={Boolean(job)} fixBlocked={!!pausedThread} keys={previewKeys}

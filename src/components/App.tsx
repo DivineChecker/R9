@@ -462,7 +462,7 @@ export function App() {
         setDraft={setDraft} send={send} stop={stop} job={job} runPanel={panel} pausedThread={run?.status === 'paused' ? run.thread : undefined}
         openLimits={() => setRunSettings(true)} previewKeys={keys} showSettings={showSettings}
         openWebSettings={() => job ? notify('Finish or stop the task before changing web access.') : setWebOpen(true)}
-        providerLabel={displayName(destination) + (target === connection ? '' : ' · ' + options.mode + ' via ' + target.model)} composer={composer} transcript={transcript} notify={notify}
+        composer={composer} transcript={transcript} notify={notify}
         effortModel={modelTitle(allModels(destination.prefs).find(model => model.id === target.model) ?? { id: target.model }) || 'Choose model'}
         chooseModel={target === connection ? showModels : showSettings}
         connectionPrompt={approval?.kind === 'provider' && <section className="chat-box connect-inline" aria-label="Provider access"

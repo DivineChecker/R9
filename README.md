@@ -90,7 +90,7 @@ The export libraries load on demand. `pdf-lib` 1.17.1 writes the PDF, `@pdf-lib/
 
 Rev9 supports a combined context window of up to 1,000,000 tokens and up to 128,000 output tokens per coding or chat response. Input, including tool data and chat history, uses space in that window. Smaller model limits, remaining task budgets and timeouts still apply. Refresh the model list to load provider limits. The default total budget for new tasks is 2,000,000 tokens across all calls. Existing saved budgets are preserved. Adjust **Total tokens** in Autopilot settings if needed.
 
-After a task finishes, expand **Task estimate** under the reply for a token and cost breakdown by provider. The row stays hidden while that task is running, paused or being continued. The footer's **Usage estimates** shows totals for the current project. Planning, context summaries, fallback attempts, and model calls made during coding are included. Older usage without recorded provider attribution appears separately.
+After a task finishes, expand **Task estimate** under the reply for a token and cost breakdown by provider. The row stays hidden while that task is running, paused or being continued. Open **Workspace → ⋯ → Usage estimates** to see totals for the current project. Planning, context summaries, fallback attempts, and model calls made during coding are included. Older usage without recorded provider attribution appears separately.
 
 Open **Connections → Pricing** on a connection to see catalog rates or enter manual USD rates per million input and output tokens. A request fee is optional. Rev9 uses compatible catalog pricing when supplied and saves the applied estimate with each task. An unpriced request is marked separately from any known dollar subtotal.
 
