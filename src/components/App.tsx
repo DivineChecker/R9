@@ -82,6 +82,7 @@ export function App() {
   const [artifactPreview, setArtifactPreview] = useState<string | null>(null)
   const [artifactEdit, setArtifactEdit] = useState<{ artifact: Artifact; text: string } | null>(null)
   const [job, setJob] = useState<'agent' | 'autopilot' | ''>('')
+  const [continuingFrom, setContinuingFrom] = useState<string>()
   const activeJob = useRef<AbortController | null>(null)
   const [notice, setNotice] = useState('')
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -188,6 +189,7 @@ export function App() {
     if (revision && !revised) { notify('This message is no longer available.'); return }
     const controller = new AbortController()
     activeJob.current = controller
+    setContinuingFrom(continueFrom)
     setJob(isAuto ? 'autopilot' : 'agent')
     const live = () => useAutopilot.getState().run!
     const limits = resume?.config.limits ?? config.limits
@@ -339,6 +341,7 @@ export function App() {
       await flushWorkspace()
       activeJob.current = null
       setJob('')
+      setContinuingFrom(undefined)
       useRuntime.setState({ taskId: null, stage: '' })
     }
   }
@@ -398,6 +401,10 @@ export function App() {
               {chat.map(item => {
                 const task = item.role === 'assistant' && checkpoints.find(record => record.id === item.id)
                 const streaming = job !== '' && runtime.taskId === item.id
+                // The ledger includes live reservations. Only show settled task totals.
+                const pending = streaming || continuingFrom === item.id ||
+                  (run?.id === item.id && (run.status === 'running' || run.status === 'paused'))
+                const estimate = item.role === 'assistant' && !pending && (item.text || item.outputLimit) && ledger?.[item.id]
                 const showContinue = !streaming && canContinue && item.id === lastChatMessage?.id
                 const sources = item.role === 'assistant' && Array.isArray(item.webSources)
                   ? item.webSources.slice(0, 20).flatMap(row => {
@@ -430,7 +437,7 @@ export function App() {
                       <small>{url.hostname}</small>
                     </li>)}</ul>
                   </details>}
-                  {item.role === 'assistant' && ledger?.[item.id] && <TaskEstimate usage={ledger[item.id]} />}
+                  {estimate && <TaskEstimate usage={estimate} />}
                   {task && <TaskChanges task={task} busy={Boolean(job)} />}
                   {item.role === 'assistant' && <PendingFiles taskId={item.id} busy={Boolean(job)} notify={notify}
                     label={task && (task.changes.length || task.addedFolders.length || task.deletedFolders.length) ? 'Review sandbox files' : undefined} />}
