@@ -25,7 +25,7 @@ function scenario(rounds, options = {}) {
   let current = newRun({ id: 'run', thread: 'goal', goalId: 'goal', detail: 'Standard', config: { ...defaultConfig, ...options.permissions } })
   const signal = options.signal ?? new AbortController().signal
   const start = () => runAutopilot({
-    goal: 'Verify behavior', signal, get: () => current, update: progress => { current = { ...current, ...progress } },
+    goal: 'Verify behavior', updates: options.updates, signal, get: () => current, update: progress => { current = { ...current, ...progress } },
     keys: ['test-key-123'], approve: options.approve ?? (async () => { throw Error('Unexpected approval') }),
     runSandbox: options.execute ?? (async () => ({ ok: true, stdout: 'Assertions passed', stderr: '' })),
     router: { planner: false, async request(_role, payload) {
@@ -162,4 +162,18 @@ test('Autopilot rejects finishGoal after a passing model check if a discovered t
   assert.deepEqual(seen, ['broken', '42'])
   assert.equal(run.current().checks.length, 2)
   assert.equal(verification(run.current().checks, await workspaceVersion()), true)
+})
+
+test('Autopilot interleaves public updates and tools and withholds unsuccessful final claims', async () => {
+  const { trackActivity, useActivity } = await import('../src/agent/activity.ts')
+  const feed = trackActivity('auto-feed', [], () => {})
+  const run = scenario([
+    [{ type: 'text', text: 'I’ll inspect the test.' }, plan()],
+    [edit('fixed')],
+    [{ type: 'text', text: 'Everything passed!' }, finish('No test available')],
+  ], { updates: feed.updates })
+  assert.equal((await run.start()).status, 'unverified')
+  feed.finish()
+  assert.deepEqual(useActivity.getState()['auto-feed'].updates.map(entry => entry.text || entry.action),
+    ['I’ll inspect the test.', 'Updated the plan', 'Wrote main.js'])
 })

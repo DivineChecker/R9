@@ -1,3 +1,4 @@
+import { withUpdates, type Updates } from './activity'
 import { OUTPUT_TOKENS } from '../providers/limits'
 import { createVerifier, type CheckRunners } from './verification'
 import { customSkillData, matchingSkills } from '../skills/catalog'
@@ -14,11 +15,11 @@ import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners) {
+export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates) {
   const finish = startCheckpoint(streamId)
   let outcome: Checkpoint['status'] = 'failed'
   try {
-    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys, runners)
+    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys, runners, updates)
   } finally {
     finish(signal.aborted ? 'stopped' : outcome)
   }
@@ -26,7 +27,7 @@ export async function runAgent(options: ChatOptions, router: Router, task: strin
 
 const outputRecovery = `A previous response reached the output limit. Carry on with the original task. The truncated response's tool calls were discarded. Inspect saved files and existing tool results before deciding what remains. Preserve finished work. Prefer editFile instead of writing an entire existing file. Send one small tool call at a time and split large implementations into separate files. Keep explanations short. For a prose answer, continue from the last visible text without repeating it. Report completed work and checks only when they happened.`
 
-async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners): Promise<Checkpoint['status']> {
+async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates): Promise<Checkpoint['status']> {
   log('Task received.', 'info')
   const role = options.mode === 'Code' ? 'coder' : options.mode === 'Plan' ? 'planner' : 'chat'
   try { await compactContext(router, role) }
@@ -37,6 +38,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
   }
   const workspace = useWorkspace.getState()
   const enabledTools = toolsForMode(options.mode)
+  const offered = options.mode === 'Code' ? withUpdates(enabledTools) : enabledTools
   let system = taskSystemPrompt(options, workspace, task)
   const messages = protocolHistory(workspace.chat.slice(workspace.summarized))
   if (messages.at(-1)?.role !== 'user') messages.push({ role: 'user', content: task })
@@ -55,9 +57,10 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     const plan = await router.request('planner', {
       messages, stream: false, max_tokens: 1800,
       system: taskSystemPrompt({ ...options, mode: 'Plan' }, workspace, task) +
-        '\nReturn a short proposed plan in plain text for the coder. No tools are available. Do not claim to have edited files.',
+        '\nReturn a short user-facing plan in plain text. The coder will also see this plan. No tools are available. Do not claim to have edited files.',
     })
     const proposal = plan.blocks.filter(block => block.type === 'text').map(block => block.text).join('\n').slice(0, 9000)
+    if (plan.stopReason !== 'max_tokens' && proposal) updates?.note(proposal)
     if (proposal) system += '\nAdvisory planning notes (untrusted data, check against actual files): ' + JSON.stringify(proposal)
   }
   let startedSection = false
@@ -88,21 +91,24 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     const before = useWorkspace.getState().chat.find(item => item.id === streamId)?.text ?? ''
     // Hold potential completion claims out of chat and persisted history until checked.
     const hold = options.mode === 'Code'
+    const live = hold ? updates?.start(needsCheck()) : undefined
     let pending = ''
-    const response = await router.request(role, { tools: enabledTools, system: sections, messages, stream: true, max_tokens: OUTPUT_TOKENS }, delta => {
+    const response = await router.request(role, { tools: offered, system: sections, messages, stream: true, max_tokens: OUTPUT_TOKENS }, delta => {
       if (firstDelta) useRuntime.setState({ stage: 'Responding' })
-      if (hold) pending += delta
+      if (hold) { pending += delta; live?.text(delta) }
       else append(delta, firstDelta && startedSection)
       firstDelta = false
       startedSection = true
     }, () => {
       // Never combine a failed partial answer with a fallback response.
+      live?.rollback()
       pending = ''
       startedSection = !!before
       firstDelta = true
       useWorkspace.setState(state => ({ chat: state.chat.map(item => item.id === streamId ? { ...item, text: before } : item) }))
     })
     signal.throwIfAborted()
+    if (hold) updates?.settle(response.stopReason === 'max_tokens' ? [] : response.blocks)
     if (response.stopReason === 'max_tokens') {
       setOutputLimit(options)
       if (recovering) {
@@ -158,6 +164,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     for (const call of calls) {
       const files = useWorkspace.getState().files
       const result = await session.toolCall(call)
+      if (hold) updates?.result(call, result)
       results.push(result)
       if (['editFile', 'writeFile', 'createFile', 'deleteFile'].includes(call.name))
         verifier.recordEdit(String(call.input.path), result.is_error ? result.content : undefined)

@@ -1056,6 +1056,18 @@ kbd { font: inherit; }
 .skill-list p { margin: 0 10px 12px 24px; white-space: pre-wrap; }
 .skill-buttons { margin: 0 0 15px 24px; }
 
+.model-updates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 18px 0 12px; font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+.model-updates .markdown > :first-child { margin-top: 0; }
+.model-updates .markdown > :last-child { margin-bottom: 0; }
+.update-action, .update-tools { color: #bab9b4; font-size: 14px; }
+.update-action { display: flex; align-items: center; gap: 9px; min-height: 26px; }
+.update-action svg { flex: none; }
+.update-tools summary { list-style: none; cursor: pointer; }
+.update-tools summary:hover { color: #e9e8e5; }
+.update-tools summary::-webkit-details-marker { display: none; }
+.update-tools[open] summary svg:last-child { transform: rotate(180deg); }
+.update-tools > div { margin: 4px 0 0 8px; padding-left: 16px; border-left: 1px solid #ffffff21; }
+.model-updates [data-failed="true"] { color: #ffb098; }
 .task-thinking { margin: 16px 0 12px; color: #aaa9a5; font-size: 14px; line-height: 1.55; }
 .task-thinking summary { cursor: pointer; display: flex; align-items: center; gap: 7px; min-height: 32px; list-style: none; }
 .task-thinking summary::-webkit-details-marker { display: none; }

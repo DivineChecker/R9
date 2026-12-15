@@ -180,3 +180,55 @@ test('an ambiguous or denied edit cannot be reported as a completed repair', asy
   assert.equal(useEditor.getState().tabs.find(tab => tab.path === 'main.js').text, 'my draft')
   assert.deepEqual(useWorkspace.getState().files, source)
 })
+
+test('Code keeps public tool-turn updates separate from verified answers and private data', async () => {
+  const { trackActivity, useActivity } = await import('../src/agent/activity.ts')
+  const feed = trackActivity('code-feed', ['secret-for-test'], () => {})
+  activateCheckpoints('feed')
+  useWorkspace.setState({ files: {}, folders: [], chat: [prompt, reply], memory: '', summarized: 0 })
+  const router = routerFor([
+    (_, payload) => {
+      assert.equal(payload.tools.find(t => t.name === 'listFiles').input_schema.properties.progressUpdate.type, 'string')
+      return act(textBlock('I’ll check the files.'), { type: 'tool_use', id: 'list', name: 'listFiles', input: {} })
+    },
+    act({ ...write('write', 'index.html'), input: { path: 'index.html', content: 'hidden tool content',
+      progressUpdate: 'Now I’ll create the page. secret-for-test' } }),
+    say('Premature success.'),
+    act(patch('index.html', 'hidden tool content', 'fixed')),
+    say('Verified answer.'),
+  ])
+  await runAgent(options, router, prompt.text, new AbortController().signal, deny, reply.id, undefined, undefined,
+    false, ['secret-for-test'], { preview: async (_, files) => {
+      if (files['index.html'] !== 'fixed') throw Error('Test failed')
+    } }, feed.updates)
+  feed.finish()
+  const record = useActivity.getState()['code-feed']
+  assert.deepEqual(record.updates.map(item => item.text || item.action), [
+    'I’ll check the files.', 'Listed files', 'Now I’ll create the page. [redacted]', 'Wrote index.html', 'Edited index.html',
+  ])
+  assert.doesNotMatch(JSON.stringify(record), /hidden tool content|secret-for-test|Premature|Verified answer/)
+  assert.match(useWorkspace.getState().chat.at(-1).text, /^Verified answer.*\n\n\*\*Checks passed/)
+})
+
+test('drafts stream safely, roll back on fallback, and wait for a tool when checks are pending', async t => {
+  const { trackActivity, useActivity } = await import('../src/agent/activity.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const feed = trackActivity('draft-feed', ['sensitive-value'], () => {})
+  const draft = () => { t.mock.timers.tick(125); return useActivity.getState()['draft-feed'].draft }
+  const first = feed.updates.start(false)
+  first.text('Inspecting sensitive-')
+  assert.equal(draft(), 'Inspecting ')
+  first.text('value')
+  assert.equal(draft(), 'Inspecting [redacted]')
+  first.rollback()
+  assert.equal(draft(), '')
+  const next = feed.updates.start(true)
+  next.text('Checking the saved page.')
+  assert.equal(draft(), '')
+  feed.stream()({ kind: 'tool', tool: 'readFile' })
+  assert.equal(draft(), 'Checking the saved page.')
+  feed.updates.settle([])
+  feed.finish()
+  assert.equal(draft(), '')
+  assert.deepEqual(useActivity.getState()['draft-feed'].updates, [])
+})

@@ -32,6 +32,9 @@ const modeInstructions: Record<AgentMode, string> = {
 export function taskSystemPrompt(options: ChatOptions, workspace: Workspace, task = '') {
   return [
     systemInstructions,
+    ...(['Code', 'Autopilot'].includes(options.mode) ? [
+      'Keep the user updated while using tools. Before your first tool call, write one short, natural sentence about your approach. At meaningful milestones, briefly state a concrete finding and what you will do next, in the user’s language. Send this as ordinary assistant text alongside the tool call. If you can only send tool calls, use progressUpdate on the first call of that round instead. Avoid repetitive narration, secrets, private reasoning and premature completion claims. Reserve the final answer for after verification.',
+    ] : []),
     skillContext(task, workspace),
     modeInstructions[options.mode],
     detailInstructions[options.detail],

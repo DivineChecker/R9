@@ -49,6 +49,7 @@ export function App() {
   const versions = useWorkspace(state => state.chatVersions?.[state.chat[0]?.id])
   const ledger = useWorkspace(state => state.usage)
   const runtime = useRuntime()
+  const liveActivity = useActivity(state => runtime.taskId ? state[runtime.taskId] : undefined)
   const { config, run, storageLost } = useAutopilot()
   const [runSettings, setRunSettings] = useState(false)
   const checkpoints = useCheckpoints(state => state.tasks)
@@ -99,7 +100,7 @@ export function App() {
   }, [])
   useEffect(() => {
     if (prefs.current.chat && chatScroll.current) chatScroll.current.scrollTop = chatScroll.current.scrollHeight
-  }, [chat, runtime.plan, runtime.stage, checkpoints])
+  }, [chat, runtime.plan, runtime.stage, checkpoints, liveActivity])
   useEffect(() => {
     useActivity.setState({}, true)
     prefs.current.chat = true
@@ -303,7 +304,7 @@ export function App() {
 
       if (isAuto) {
         const outcome = await runAutopilot({ goal: text, router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
-          update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents })
+          update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents, updates: activity.updates })
         clearInterval(ticker)
         idle.stop()
         const current = { ...live(), ...outcome, elapsedMs: elapsed() }
@@ -315,7 +316,7 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation, keys)
+        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation, keys, undefined, activity.updates)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
