@@ -4,6 +4,7 @@ import { useRuntime } from '../store/state'
 import { CheckpointHistory } from './Checkpoints'
 import { PendingFiles } from './PendingFiles'
 import { StorageDetails } from './WorkspaceStorage'
+import { WorkspaceDivider } from './WorkspaceDivider'
 import { IconButton } from './common'
 
 const Editor = React.lazy(() => import('./Editor'))
@@ -21,7 +22,7 @@ export type WorkspaceTab = typeof allTabs[number]['id']
 export type TerminalView = 'output' | 'shell'
 
 type Props = {
-  open: boolean; tab: WorkspaceTab; select: (tab: WorkspaceTab) => void; close: () => void
+  showPreview: () => void; open: boolean; tab: WorkspaceTab; select: (tab: WorkspaceTab) => void; close: () => void
   hasFiles: boolean; hasHtml: boolean; editorPath: string; binaryFile: React.ReactNode
   unsaved: boolean; busy: boolean; fixBlocked: boolean; keys: string[]
   pushToGitHub?: () => void
@@ -97,6 +98,7 @@ export function WorkspacePanel(props: Props) {
       if (menu) { setMenu(false); options.current?.querySelector<HTMLButtonElement>('button')?.focus() }
       else close()
     }}>
+    <WorkspaceDivider />
     <header className="workspace-panel-head">
       <div className="workspace-tabs" role="tablist" aria-label="Workspace tools" onKeyDown={event => {
         const index = tabs.findIndex(item => item.id === tab)
@@ -140,7 +142,7 @@ export function WorkspacePanel(props: Props) {
     {hasHtml && <div id="workspace-content-preview" role="tabpanel" aria-labelledby="workspace-tab-preview"
       className="workspace-tabpanel" hidden={tab !== 'preview'}>
       {(previewStarted || previewing) && <React.Suspense fallback={previewing ? <p className="editor-loading">Opening preview…</p> : null}>
-        <Preview visible={previewing} openSource={openSource} requestEdit={requestEdit} notify={notify} keys={keys} busy={busy} />
+        <Preview showPanel={props.showPreview} visible={previewing} openSource={openSource} requestEdit={requestEdit} notify={notify} keys={keys} busy={busy} />
       </React.Suspense>}
     </div>}
     <div id="workspace-content-tests" role="tabpanel" aria-labelledby="workspace-tab-tests"

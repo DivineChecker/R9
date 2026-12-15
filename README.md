@@ -148,6 +148,12 @@ Open **Workspace → Preview** to render a saved HTML entry. The preview resolve
 
 Use the toolbar to interact with the page, select an element or edit plain text. **Save text** updates the matching HTML source and keeps surrounding markup. Save any unsaved draft in the editor first. For nested markup, dynamically rendered elements or styling changes, describe the edit and choose **Send to chat**. Review the drafted request and send it through the normal agent flow.
 
+Use **Expand preview** for the full work area, **Fullscreen preview** for just the page or **Pop out preview** to work in a separate window. **Dock preview** returns to the panel. Allow pop-ups for Studio if your browser blocks the window. A detached preview stays live on other tabs of the workspace panel. Switching chats or projects closes its window. Moving between windows or changing saved files restarts the page, so game state can reset.
+
+Drag the divider on wide screens, or focus it and use the arrow keys. Double-click or press Enter to reset. **Viewport size** offers Fit, Desktop, Tablet, Mobile and custom dimensions of 160–4096 CSS pixels per side. It scales the display while keeping the selected layout dimensions.
+
+**Download screenshot** saves a local PNG of the preview viewport. It reconstructs the page from HTML and canvas pixels inside the sandbox. Videos, cross-origin images, dynamic styles, shadow DOM and some WebGL frames can differ from the live view.
+
 The renderer runs inside an iframe sandbox with an opaque origin. Its content security policy blocks network connections and external resources. An outer frame constrains navigation. The terminal receives bounded console output, uncaught errors, promise rejections and policy warnings. The agent can call `readPreviewConsole` to read the latest captured output. Closing the preview stops execution and leaves those diagnostics available until you open a new preview.
 
 ## Weeny Linux terminal

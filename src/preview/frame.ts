@@ -1,3 +1,4 @@
+import { capturePage } from './capture'
 import type { PreviewProject } from './project'
 
 export type PreviewMode = 'interact' | 'select' | 'text'
@@ -36,7 +37,7 @@ export const previewCsp = [
 
 // This runs in the inner iframe. Keep it self-contained because the host
 // serializes the function into the preview document.
-function bridge(token: string, marker: string, mode: PreviewMode) {
+function bridge(token: string, marker: string, mode: PreviewMode, capture: typeof capturePage) {
   const emit = parent.postMessage.bind(parent)
   const send = (data: object) => emit({ preview: token, ...data }, '*')
   const originalString = String
@@ -104,7 +105,9 @@ function bridge(token: string, marker: string, mode: PreviewMode) {
       text: (element.textContent ?? '').trim().slice(0, 600) })
   }
   addEventListener('message', event => {
-    if (event.source !== parent || event.origin !== 'null' || event.data?.preview !== token || event.data.kind !== 'mode') return
+    if (event.source !== parent || event.origin !== 'null' || event.data?.preview !== token) return
+    if (event.data.kind === 'capture' && event.ports[0]) { void capture(event.ports[0]); return }
+    if (event.data.kind !== 'mode') return
     const next = event.data.mode
     if (!['interact', 'select', 'text'].includes(next)) return
     mode = next
@@ -164,10 +167,18 @@ function container(inner: string, token: string, host: string) {
         parent.postMessage({ preview: token, kind: 'selection', index: typeof data.index === 'number' ? data.index : null,
           selector: data.selector.slice(0, 280), text: data.text.slice(0, 600) }, host)
       } else parent.postMessage({ preview: token, kind: 'ready' }, host)
-    } else if (event.source === parent && event.origin === host && data.kind === 'mode') {
-      frame.contentWindow?.postMessage(data, '*')
     }
   })
+  // The React owner can be in another window. Transfer a dedicated control
+  // port to the trusted parent instead of accepting commands from the opener.
+  const control = new MessageChannel()
+  control.port1.onmessage = event => {
+    const data = event.data
+    if (data?.preview !== token) return
+    if (data.kind === 'mode') frame.contentWindow?.postMessage(data, '*')
+    if (data.kind === 'capture' && event.ports[0]) frame.contentWindow?.postMessage(data, '*', [event.ports[0]])
+  }
+  parent.postMessage({ preview: token, kind: 'control' }, host, [control.port2])
   let loads = 0
   frame.addEventListener('load', () => {
     if (++loads > 1) parent.postMessage({ preview: token, kind: 'console', level: 'warn',
@@ -182,7 +193,7 @@ const meta = (policy: string) => '<meta http-equiv="Content-Security-Policy" con
 
 export function previewDocument(project: PreviewProject, token: string, origin: string, mode: PreviewMode) {
   const marker = project.marker
-  const code = '(' + bridge.toString() + ')(' + [token, marker, mode].map(scriptValue).join(',') + ')'
+  const code = '(' + bridge.toString() + ')(' + [token, marker, mode].map(scriptValue).join(',') + ',' + capturePage.toString() + ')'
   const rules = '<style>[' + marker + '-hover]{outline:2px dashed #2684ff!important;outline-offset:1px}[' +
     marker + '-selected]{outline:2px solid #2684ff!important;outline-offset:1px}</style>'
   const documentType = /^\s*<!doctype[^>]+>/i.exec(project.html)?.[0]

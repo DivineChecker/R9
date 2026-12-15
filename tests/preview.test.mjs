@@ -129,3 +129,28 @@ test('unsupported Three.js modules produce useful warnings without allowing remo
   assert.deepEqual(Object.keys(project.imports), ['three'])
   assert.match(previewDocument(project, 'id', 'http://localhost', 'interact'), /connect-src 'none'/)
 })
+
+test('responsive presets keep the requested CSS viewport, scale to fit, and bound custom input', async () => {
+  const { viewportSize, panelWidths } = await import('../src/preview/layout.ts')
+  assert.equal(viewportSize('Fit', 0, 0, 420, 500), undefined)
+  assert.deepEqual(viewportSize('Mobile', 0, 0, 400, 422), { width: 390, height: 844, scale: 0.5 })
+  assert.deepEqual(viewportSize('Tablet', 0, 0, 768, 1250), { width: 768, height: 1024, scale: 1 })
+  assert.deepEqual(viewportSize('Desktop', 0, 0, 480, 700), { width: 1440, height: 900, scale: 1 / 3 })
+  assert.deepEqual(viewportSize('Custom', 777.1, 600, 800, 800), { width: 777, height: 600, scale: 1 })
+  assert.deepEqual(viewportSize('Custom', NaN, 99999, 800, 4096), { width: 160, height: 4096, scale: 1 })
+  assert.equal(panelWidths(1100, 2000).width, 710)
+  assert.equal(panelWidths(1100, 0).width, 360)
+  assert.equal(panelWidths(1100).width, 495)
+})
+
+test('screenshots require a dedicated response and a bounded PNG matching the rendered dimensions', async () => {
+  const { validCapture } = await import('../src/preview/capture.ts')
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4oAAAAAASUVORK5CYII=', 'base64')
+  const png = Uint8Array.from(bytes).buffer
+  assert.equal(validCapture(png, 1, 1), true)
+  assert.equal(validCapture(png, 2, 1), false)
+  assert.equal(validCapture(png.slice(0, 16), 1, 1), false)
+  assert.equal(validCapture(new ArrayBuffer(128), 1, 1), false)
+  assert.equal(validCapture('data:image/png;base64,secret', 1, 1), false)
+  assert.equal(frameEvent({ preview: 'id', kind: 'capture', data: png }, 'id', 0), null)
+})

@@ -410,7 +410,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
       </div>}
       <footer className="home-foot"><ShieldCheck size={14} />{storagePhase === 'saving' ? 'Saving…' : storagePhase === 'error' ? 'Storage needs attention' : 'Saved to IndexedDB'}<span>·</span><ProjectUsage /><span>·</span>Powered by {providerLabel}</footer>
       </section>
-      <WorkspacePanel key={chatEpoch} open={workspaceOpen} tab={tab} select={selectWorkspaceTab} close={closeWorkspace} hasFiles={hasFiles}
+      <WorkspacePanel key={chatEpoch} showPreview={() => { selectWorkspaceTab('preview'); setWorkspaceOpen(true) }} open={workspaceOpen} tab={tab} select={selectWorkspaceTab} close={closeWorkspace} hasFiles={hasFiles}
         hasHtml={hasHtml} editorPath={editorPath} unsaved={unsaved} busy={Boolean(job)} fixBlocked={!!pausedThread} keys={previewKeys}
         terminalView={terminalView} setTerminalView={setTerminalView} notify={notify} openSource={showFile} requestEdit={requestEdit} requestFix={text => requestEdit(text, true)}
         attach={attachPath}
