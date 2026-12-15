@@ -1,7 +1,18 @@
 import type { Chat, Workspace } from '../store/types'
+import type { ChatOptions } from '../agent/types'
 
 export const MAX_CHAT_TITLE = 120
 export const MAX_CHAT_PROMPT = 18_000
+export const CONTINUE_PROMPT = 'Continue the previous task from the progress saved in this chat and workspace.'
+const legacyOutputLimit = 'The response reached its output limit. Ask the agent to continue.'
+
+export function continuationOptions(item: Chat, fallback: ChatOptions): ChatOptions | undefined {
+  if (item.role !== 'assistant') return
+  if (item.outputLimit && item.outputLimit.mode !== 'Autopilot') return item.outputLimit
+  if (item.text === legacyOutputLimit || item.text.endsWith('\n\n' + legacyOutputLimit)) {
+    return fallback.mode === 'Autopilot' ? { ...fallback, mode: 'Code' } : fallback
+  }
+}
 
 export function chatTitle(chat: Chat[], titles?: Record<string, string>) {
   const first = chat[0]

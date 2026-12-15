@@ -2,9 +2,13 @@ import type { GitHubSource } from '../github/repository'
 
 import type { UsageLedger } from '../usage/ledger'
 import type { Artifact } from '../artifacts/spec'
+import type { ChatOptions } from '../agent/types'
 
 export type FilesMap = Record<string, string>
-export type Chat = { id: string; role: 'user' | 'assistant'; text: string; webSources?: { title: string; url: string }[]; artifacts?: Artifact[] }
+export type Chat = {
+  id: string; role: 'user' | 'assistant'; text: string
+  webSources?: { title: string; url: string }[]; artifacts?: Artifact[]; outputLimit?: ChatOptions
+}
 export type PlanStep = { action: string; target: string }
 export type LogItem = { id: string; at: string; text: string; kind: 'ok' | 'warn' | 'error' | 'info' }
 export type TermItem = { id: string; text: string; kind: 'command' | 'stdout' | 'stderr' | 'meta' | 'ok' }

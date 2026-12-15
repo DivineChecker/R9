@@ -1,7 +1,7 @@
-import { ChevronDown, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
+import { ArrowRight, ChevronDown, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
 import { Fragment, type FormEvent, useEffect, useRef, useState } from 'react'
 import { ChatContent } from './ChatContent'
-import { forkChat, MAX_CHAT_PROMPT, revisionPrompt, type ChatRevision } from '../chat/threads'
+import { continuationOptions, CONTINUE_PROMPT, forkChat, MAX_CHAT_PROMPT, revisionPrompt, type ChatRevision } from '../chat/threads'
 import { DownloadContext, downloads } from './Downloads'
 import { redact, redactKnownCredentials } from '../workspace/exports'
 import { useEditor } from '../store/editor'
@@ -152,22 +152,26 @@ export function App() {
     replaceAnswer(current.id, runSummary(status, reason, current, diff, await workspaceVersion()))
   }
 
-  async function agent(prompt = draft, resume?: AutoRun, revision?: ChatRevision, documentRevision?: Artifact) {
+  async function agent(prompt = draft, resume?: AutoRun, revision?: ChatRevision, documentRevision?: Artifact, continueFrom?: string) {
     const workspace = useWorkspace.getState()
+    const last = workspace.chat.at(-1)
+    const continuation = continueFrom && last?.id === continueFrom ? continuationOptions(last, options) : undefined
+    if (continueFrom && !continuation) return
+    if (continuation) prompt = CONTINUE_PROMPT
     if (revision?.kind === 'regenerate') prompt = revisionPrompt(workspace.chat, revision)?.message.text ?? ''
-    const text = (resume || options.mode === 'Autopilot' ? redact(prompt, keys) : redactKnownCredentials(prompt, keys)).trim()
+    const activeOptions = continuation ?? (documentRevision ? { ...options, mode: 'Ask' as const } : options)
+    const text = (resume || activeOptions.mode === 'Autopilot' ? redact(prompt, keys) : redactKnownCredentials(prompt, keys)).trim()
     if (!text || text.length > MAX_CHAT_PROMPT || activeJob.current || useProjects.getState().busy) return
     if (useRuntime.getState().testRun?.running) { notify('Stop or finish the tests before starting an agent task.'); return }
     if (useAutopilot.getState().run?.status === 'paused' && !resume) {
       notify('Resume or stop the paused Autopilot run first.')
       return
     }
-    const activeOptions = documentRevision ? { ...options, mode: 'Ask' as const } : options
     const isAuto = !!resume || activeOptions.mode === 'Autopilot'
     const route = primary(manager.directory, isAuto || activeOptions.mode === 'Code' ? 'coder' : activeOptions.mode === 'Plan' ? 'planner' : 'chat')
-    if (!manager.directory.profiles.find(p => p.id === route.id)?.key) { if (!resume && !revision && !documentRevision) setDraft(prompt); showSettings(); return }
+    if (!manager.directory.profiles.find(p => p.id === route.id)?.key) { if (!resume && !revision && !documentRevision && !continuation) setDraft(prompt); showSettings(); return }
     if (!route.model) {
-      if (!resume && !revision && !documentRevision) setDraft(prompt)
+      if (!resume && !revision && !documentRevision && !continuation) setDraft(prompt)
       if (editing || documentRevision) showSettings()
       else setPicker('enabled')
       return
@@ -200,7 +204,7 @@ export function App() {
         setEditing(null)
       } else if (!resume) {
         if (documentRevision) setArtifactEdit(null)
-        else setDraft('')
+        else if (!continuation) setDraft('')
         useWorkspace.setState(state => ({
           chat: [...state.chat, { id: goalId, role: 'user', text }, { id: streamId, role: 'assistant', text: '' }],
         }))
@@ -299,7 +303,7 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents)
+        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
@@ -368,6 +372,8 @@ export function App() {
         storageLost={storageLost} stage={runtime.stage} settings={() => setRunSettings(true)} />
     : null
   const messageActionsDisabled = Boolean(job) || runtime.testRun?.running || run?.status === 'paused'
+  const lastChatMessage = chat.at(-1)
+  const canContinue = lastChatMessage && continuationOptions(lastChatMessage, options)
   const openArtifact = artifactPreview && chat.flatMap(item => item.artifacts ?? []).find(artifact => artifact.id === artifactPreview)
   function editArtifact(artifact: Artifact) {
     setArtifactPreview(null)
@@ -380,16 +386,21 @@ export function App() {
             }}>
               {chat.map(item => {
                 const task = item.role === 'assistant' && checkpoints.find(record => record.id === item.id)
+                const streaming = job !== '' && runtime.taskId === item.id
+                const showContinue = !streaming && canContinue && item.id === lastChatMessage?.id
                 const sources = item.role === 'assistant' && Array.isArray(item.webSources)
                   ? item.webSources.slice(0, 20).flatMap(row => {
                     const url = publicSourceURL(row?.url)
                     return url && typeof row.title === 'string' ? [{ title: row.title, url }] : []
                   }) : []
                 return <Fragment key={item.id}>
-                  {item.text && <article className={'chat-message ' + item.role}>
+                  {(item.text || item.outputLimit) && <article className={'chat-message ' + item.role}>
                     <div className="message-label">{item.role === 'assistant' ? <><Sparkles size={13} />Rev9 agent</> : 'You'}</div>
-                    <ChatContent text={item.text} user={item.role === 'user'} streaming={job !== '' && runtime.taskId === item.id} />
-                    {!(job && runtime.taskId === item.id) && <div className="chat-message-tools">
+                    {item.text && <ChatContent text={item.text} user={item.role === 'user'} streaming={streaming} />}
+                    {!streaming && item.outputLimit && <p>The model reached its output limit. Any completed file changes are saved.</p>}
+                    {!streaming && <div className="chat-message-tools">
+                      {showContinue && <button type="button" className="cp-action" disabled={messageActionsDisabled}
+                        onClick={() => void agent('', undefined, undefined, undefined, item.id)}><ArrowRight size={14} />Continue</button>}
                       {item.role === 'user'
                         ? <button type="button" className="cp-action" title="Edit and resend in a new chat branch" disabled={messageActionsDisabled}
                             onClick={() => setEditing({ id: item.id, text: item.text })}><Pencil size={13} />Edit</button>
@@ -413,7 +424,7 @@ export function App() {
                     label={task && (task.changes.length || task.addedFolders.length || task.deletedFolders.length) ? 'Review sandbox files' : undefined} />}
                 </Fragment>
               })}
-              {runtime.plan.length > 0 && <div className="plan"><div><ListChecks size={16} />Current plan</div><ol>{runtime.plan.map((step, index) => <li key={index}>{step.action}{step.target && <span>{step.target}</span>}</li>)}</ol></div>}
+              {runtime.plan.length > 0 && (job || !canContinue) && <div className="plan"><div><ListChecks size={16} />Current plan</div><ol>{runtime.plan.map((step, index) => <li key={index}>{step.action}{step.target && <span>{step.target}</span>}</li>)}</ol></div>}
               {runtime.stage && <div className="thinking" role="status"><span>{runtime.stage}</span><i /><i /><i /></div>}
             </div>
   )
