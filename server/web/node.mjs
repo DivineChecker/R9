@@ -92,7 +92,13 @@ export async function readPublicPage(start, signal, { resolve = lookup, request 
     const header = source.slice(0, 8192)
     const title = markup ? readableText(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(header)?.[1] ?? '').slice(0, 200) : ''
     const text = readableText(source, markup)
-    if (!text) throw new WebError(422, 'No readable text was found in the page response.')
-    return { url: url.href, title, text: text.slice(0, 12_000), truncated: text.length > 12_000 }
+    const hasScript = markup && /<script\b/i.test(source)
+    if (!text) throw new WebError(422, hasScript ?
+      'The initial HTML contained no readable text. The site may require JavaScript in a browser.' :
+      'No readable text was found in the page response.')
+    const loadingScreen = hasScript && text.length < 600 &&
+      /\b(?:loading (?:renderer|app(?:lication)?)\b|enable javascript\b|javascript is required\b)/i.test(text)
+    return { url: url.href, title, text: text.slice(0, 12_000), truncated: text.length > 12_000,
+      ...(loadingScreen && { limited: 'client-rendered' }) }
   } finally { response.destroy() }
 }

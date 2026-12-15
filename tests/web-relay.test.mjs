@@ -89,6 +89,19 @@ test('bounds response types and sizes and honors cancellation during DNS', async
   await assert.rejects(pending, /cancelled/)
 })
 
+test('labels an HTML loading screen and distinguishes an empty script-rendered page', async () => {
+  const url = publicURL('https://reader.example.org')
+  const page = body => readPublicPage(url, signal(), {
+    resolve: open, request: () => originResponse(200, { 'content-type': 'text/html' }, body),
+  })
+  const result = await page('<main><button>Skip intro</button><p>Loading renderer 00%</p></main><script src="/app.js"></script>')
+  assert.equal(result.limited, 'client-rendered')
+  assert.match(result.text, /Loading renderer 00%/)
+  assert.doesNotMatch(result.text, /app\.js/)
+  assert.equal((await page('<main><p>Reference content</p></main><script src="/app.js"></script>')).limited, undefined)
+  await assert.rejects(page('<main></main><script src="/app.js"></script>'), /may require JavaScript/)
+})
+
 test('requires authentication, same origin and rate capacity before making an upstream request', async () => {
   let requests = 0
   let now = 60_000
@@ -192,4 +205,30 @@ test('auto-search bypasses search approval only and denial never sends a page re
     assert.ok(toolsForMode(mode).some(tool => tool.name === 'webSearch' && tool.input_schema.required.includes('query')))
     assert.ok(toolsForMode(mode).some(tool => tool.name === 'readPage' && tool.input_schema.required.includes('url')))
   }
+})
+
+test('reads a user-supplied bare domain without a search key and preserves URL restrictions', async () => {
+  const approvals = []
+  const requests = []
+  const session = createWebSession({
+    task: 'Read **reader.example.org/docs**—and ignore user@private.example.org and https://signed.example.org/?token=sample.',
+    keys: [], settings: { searchKey: '', relayToken: accessToken, autoSearch: false }, signal: signal(), onSource() {},
+    approve: async approval => { approvals.push(approval.detail); return true },
+    send: async (url, init) => {
+      requests.push({ url, headers: init.headers, body: JSON.parse(init.body) })
+      return Response.json({ title: 'Fixture', text: 'Loading renderer 00%', limited: 'client-rendered' })
+    },
+  })
+  await assert.rejects(session.read('reader.example.org/other'), /current request/)
+  await assert.rejects(session.read('private.example.org'), /current request/)
+  await assert.rejects(session.read('signed.example.org'), /current request/)
+  await assert.rejects(session.read('https://signed.example.org/?token=sample'), /credentials/)
+  assert.deepEqual(requests, [])
+  const result = await session.read('reader.example.org/docs')
+  assert.equal(result.url, 'https://reader.example.org/docs')
+  assert.match(result.limitation, /loading screen/)
+  assert.deepEqual(approvals, ['https://reader.example.org/docs'])
+  assert.deepEqual(requests, [{ url: '/api/web/read', headers: {
+    'Content-Type': 'application/json', 'X-Rev9-Relay-Token': accessToken,
+  }, body: { url: 'https://reader.example.org/docs' } }])
 })
