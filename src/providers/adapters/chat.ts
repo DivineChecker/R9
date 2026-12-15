@@ -13,7 +13,7 @@ export const chat: Adapter = {
     }))
     return {
       model: config.model,
-      ...chatEffort(config, payload.effort),
+      ...chatEffort(config, payload.effort, !!functions?.length),
       messages: [{ role: 'system', content: effortPrompt(payload.system, payload.effort) }, ...history(config, payload.messages)],
       stream: payload.stream, ...(functions?.length && { tools: functions }),
       ...(config.provider === 'openai' ? { max_completion_tokens: payload.max_tokens } : { max_tokens: payload.max_tokens }),

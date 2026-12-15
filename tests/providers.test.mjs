@@ -396,3 +396,61 @@ test('retry an explicit smaller provider output cap once for a model missing cat
   await apiRequest({ ...profile('openrouter'), useRelay: false }, 'chat/completions', new AbortController().signal, { max_tokens: 128000 })
   assert.deepEqual(seen, [128000, 16384])
 })
+
+const toolEffortError = "error: Function tools with reasoning_effort are not supported for gpt-6.3-astra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+
+test('Hostinger Astra uses explicit none only for Chat Completions with functions, including Auto', () => {
+  const config = { ...profile('custom', 'gpt-6.3-astra'), endpoint: 'https://router.hostinger.com/v1' }
+  const body = (p, effort, tools = payload.tools) => adapterFor(p).body(p, { ...payload, effort, tools })
+  for (const effort of [undefined, 'auto', 'low', 'medium', 'high', 'xhigh']) {
+    const request = body(config, effort)
+    assert.equal(request.reasoning_effort, 'none')
+    assert.equal(request.tools[0].function.name, 'readFile')
+    assert.equal(request.stream, true)
+  }
+  assert.match(body(config, 'high').messages[0].content, /Verify the result/)
+  assert.equal(body(config, 'high', []).reasoning_effort, 'high')
+  assert.equal(body(config, 'auto', []).reasoning_effort, undefined)
+  assert.equal(body({ ...config, model: 'gpt-5.2' }, 'high').reasoning_effort, 'high')
+  assert.equal(body({ ...config, endpoint: 'https://router.hostinger.com.example.org/v1' }, 'high').reasoning_effort, 'high')
+})
+
+test('explicit tool conflict retries with none and parses the streamed tool call on the same endpoint', async t => {
+  const { sendMessage } = await import('../src/providers/messages.ts')
+  const config = { ...profile('custom', 'gpt-6.3-astra'), endpoint: 'https://gateway.invalid/v1' }
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://gateway.invalid/v1/chat/completions')
+    seen.push(JSON.parse(init.body))
+    if (seen.length === 1) return new Response(toolEffortError, { status: 400 })
+    return new Response(stream([
+      delta({ tool_calls: [{ index: 0, id: 'call0', function: { name: 'readFile', arguments: '{"path":"index.html"}' } }] }, 'tool_calls'),
+      { usage: { prompt_tokens: 80, completion_tokens: 14 } },
+    ]) + '\n\ndata: [DONE]\n\n')
+  })
+  let usage
+  const result = await sendMessage(config, { ...payload, effort: 'high' }, new AbortController().signal, () => {}, value => { usage = value })
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0].reasoning_effort, 'high')
+  assert.deepEqual(seen[1], { ...seen[0], reasoning_effort: 'none' })
+  assert.deepEqual(result.blocks, [{ type: 'tool_use', id: 'call0', name: 'readFile', input: { path: 'index.html' } }])
+  assert.deepEqual(usage, { input: 80, output: 14 })
+})
+
+test('an omitted effort gets one compatibility retry, repeated errors and authentication failures stop', async t => {
+  const { apiRequest } = await import('../src/providers/request.ts')
+  const config = { ...profile('custom'), endpoint: 'https://gateway.invalid/v1' }
+  const request = adapterFor(config).body(config, payload)
+  const seen = []
+  let status = 400
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    seen.push(JSON.parse(init.body).reasoning_effort)
+    return Response.json({ error: { message: toolEffortError } }, { status })
+  })
+  const run = () => apiRequest(config, 'chat/completions', new AbortController().signal, request)
+  await assert.rejects(run(), error => error.status === 400)
+  assert.deepEqual(seen, [undefined, 'none'])
+  status = 401
+  await assert.rejects(run(), error => error.authentication)
+  assert.equal(seen.length, 3)
+})

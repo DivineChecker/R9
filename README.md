@@ -228,6 +228,8 @@ The agent asks before deleting files, running shell commands, or sending a Wikip
 
 Open **Select effort** in the composer. Drag the slider or use the arrow keys to adjust thinking effort. The reset arrow restores Auto, which uses the provider default. Low, Medium, High and Extra high request increasing effort from supported models. Levels are mapped to provider capabilities and can increase token use and latency. Other models use prompt guidance. **Response preferences** controls answer detail independently. Autopilot keeps its original effort when resumed.
 
+On `router.hostinger.com`, Chat Completions requests for `gpt-6.3-astra` with function tools use `reasoning_effort: "none"`, including on Auto. The chosen effort still guides the prompt. Requests without tools keep their normal effort settings. If another Chat Completions gateway explicitly requests this workaround, Studio retries once with the same functions and endpoint.
+
 Label fenced code blocks with a language such as `js`, `ts`, `python`, or `html` to see syntax highlighting after the response finishes. **Copy** and **Download** use the original code.
 
 Select **Edit** below your message, then **Resend**, or select **Regenerate** below an agent reply. The new version starts from that turn inside the same chat. Use the version arrows below the conversation to switch between transcripts. Each version keeps its own context. Workspace files stay at their current state, and you can use **Review changes** to revert edits separately. Use the pencil or trash button beside a chat and confirm in the dialog to rename or delete it.

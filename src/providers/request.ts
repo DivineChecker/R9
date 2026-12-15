@@ -31,6 +31,17 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
     const failure = providerFailure(config, data, response.status, response.headers.get('retry-after'))
     if (failure.authentication) throw failure
     const reason = failure.message
+    // A gateway can require an explicit opt-out even if no effort was supplied.
+    // Keep the original tool schemas and never cycle between omission and 'none'.
+    if (path === 'chat/completions' && body && [400, 422].includes(response.status) &&
+        'tools' in body && Array.isArray(body.tools) && body.tools.some(tool => tool?.type === 'function') &&
+        /\btools?\b/i.test(reason) && /reasoning_effort["']?\s*(?:to|=|:)\s*["'`]?none\b/i.test(reason)) {
+      if ('reasoning_effort' in body && body.reasoning_effort === 'none') throw failure
+      const adjusted: Record<string, unknown> = { ...body, reasoning_effort: 'none' }
+      delete adjusted.reasoning
+      log('Provider requires reasoning_effort=none for function tools. Retrying with the same tools.', 'warn')
+      return apiRequest(config, path, signal, adjusted, adjustedLimit)
+    }
     // Some compatible gateways omit limits from /models. Only adjust a rejected
     // output parameter, once, before any response or tool calls were streamed.
     if (body && !adjustedLimit && [400, 422].includes(response.status) &&
@@ -48,6 +59,7 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
         /reasoning(?:[_. ]effort)?|output_config|thinking|\beffort\b/i.test(reason) &&
         /unsupported|not supported|does not support|unknown|not permitted|unrecognized|invalid|must be|not allowed/i.test(reason)) {
       const adjusted: Record<string, unknown> = { ...body }
+      if (adjusted.reasoning_effort === 'none' && adjusted.tools) throw failure
       const fields = ['reasoning', 'reasoning_effort', 'thinking', 'output_config']
       if (fields.some(field => field in adjusted)) {
         for (const field of fields) delete adjusted[field]

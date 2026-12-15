@@ -21,9 +21,12 @@ export function effortPrompt(system: string, effort?: Effort) {
   return system + '\nTask effort: ' + guidance[effort] + ' Keep the requested response length.'
 }
 
-export function chatEffort(config: Connection, effort?: Effort) {
-  if (!effort || effort === 'auto') return {}
+export function chatEffort(config: Connection, effort?: Effort, hasTools = false) {
   const model = config.model.toLowerCase().split('/').at(-1) ?? ''
+  // Omitting the field can still enable Hostinger's default reasoning on Auto.
+  if (hasTools && model === 'gpt-6.3-astra' && /^https:\/\/router\.hostinger\.com(?::443)?(?:\/|$)/i.test(config.endpoint))
+    return { reasoning_effort: 'none' }
+  if (!effort || effort === 'auto') return {}
   if (config.provider === 'openrouter') return { reasoning: { effort } }
   if (/^deepseek-v4/.test(model)) {
     return { reasoning_effort: effort === 'xhigh' ? 'max' : effort === 'medium' ? 'high' : effort }
