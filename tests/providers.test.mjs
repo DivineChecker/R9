@@ -139,7 +139,12 @@ test('one consent per connection across role changes and tasks, including automa
   const d = directory(a, b)
   d.roles = { planner: target(a), coder: { ...target(a), model: 'other' }, summarizer: target(b) }
   const events = [], consent = new Set()
-  const router = () => createRouter(d, consent, async info => { events.push('ask ' + info.title); return true },
+  const router = () => createRouter(d, consent, async info => {
+    assert.equal(info.kind, 'provider')
+    assert.equal(info.confirm, 'Allow & send')
+    events.push('ask ' + info.title)
+    return true
+  },
     new AbortController().signal, () => {}, async config => {
       events.push('send ' + config.provider + ' ' + config.model)
       return { blocks: [{ type: 'text', text: 'summary' }] }
@@ -149,8 +154,8 @@ test('one consent per connection across role changes and tasks, including automa
   useWorkspace.setState({ chat: Array.from({ length: 26 }, (_, i) => ({ role: 'user', text: String(i) })) })
   await compactContext(router())
   await router().request('chat', payload)
-  assert.deepEqual(events, ['ask Share workspace with OpenAI?', 'send openai test-model', 'send openai other',
-    'ask Share workspace with Anthropic?', 'send anthropic test-model', 'send openai test-model'])
+  assert.deepEqual(events, ['ask Connect to OpenAI', 'send openai test-model', 'send openai other',
+    'ask Connect to Anthropic', 'send anthropic test-model', 'send openai test-model'])
   assert.equal(useWorkspace.getState().memory, 'summary')
 })
 

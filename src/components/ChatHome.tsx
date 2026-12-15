@@ -2,7 +2,6 @@ import {
   Activity,
   ArrowUp,
   Bot,
-  Brain,
   BookOpen,
   Bug,
   Check,
@@ -36,7 +35,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { chatTitle, MAX_CHAT_PROMPT, MAX_CHAT_TITLE } from '../chat/threads'
-import { thinkingLevels } from '../providers/thinking'
+import { EffortPicker } from './EffortPicker'
 import { detailInstructions } from '../agent/prompts'
 import type { ChatOptions } from '../agent/types'
 import { own } from '../shared'
@@ -73,11 +72,11 @@ const shortcuts = [
   { title: 'Plan a feature', icon: ListChecks, mode: 'Plan', draft: 'Create an implementation plan for this feature: ' },
 ] as const
 
-export function ChatHome({ options, setOptions, selector, draft, setDraft, send, stop, job, showSettings, providerLabel, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
-  options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; draft: string
+export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, stop, job, showSettings, providerLabel, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
+  options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
   setDraft: (value: string) => void; send: (event: FormEvent) => void; stop: () => void; job: string
   showSettings: () => void; providerLabel: string; composer: RefObject<HTMLTextAreaElement | null>
-  openWebSettings: () => void
+  connectionPrompt: ReactNode; openWebSettings: () => void
   previewKeys: string[]; runPanel: ReactNode; pausedThread: string | undefined; openLimits: () => void
   transcript: ReactNode; notify: (message: string) => void
 }) {
@@ -124,7 +123,6 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
-  const thinking = thinkingLevels.find(level => level.value === options.effort) ?? thinkingLevels[0]
   const history = [chat, ...threads.map(item => item.chat)].filter(messages => messages.length)
   const deleting = history.find(messages => messages[0].id === deleteId)
   const query = search?.trim().toLowerCase()
@@ -266,7 +264,11 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
     showChat()
   }
   const hasChat = chat.length > 0
-  const input = <form className="chat-box" onSubmit={send}>
+  const connecting = Boolean(connectionPrompt)
+  useEffect(() => {
+    if (connecting && window.innerWidth <= 800) { setWorkspaceOpen(false); setSidebar(false) }
+  }, [connecting])
+  const input = connectionPrompt || <form className="chat-box" onSubmit={send}>
     <textarea ref={composer} aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
       placeholder={options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}
@@ -295,17 +297,8 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
             <choice.icon size={18} /><span>{choice.title}<small>{choice.info}</small></span>{options.mode === choice.title && <Check size={15} />}
           </button>)}<button type="button" onClick={() => { setPopup(null); openLimits() }}><Settings size={17} />Run limits</button></div>}
         </div>
-        <label className="thinking-picker" title={'Thinking effort · ' + thinking.hint}>
-          <Brain size={16} aria-hidden="true" />
-          <span>{thinking.label}</span><ChevronDown size={13} aria-hidden="true" />
-          <select aria-label="Thinking effort" value={thinking.value} disabled={Boolean(job) || !!pausedThread}
-            onChange={event => {
-              const level = thinkingLevels.find(item => item.value === event.target.value)
-              if (level) setOptions({ ...options, effort: level.value })
-            }}>
-            {thinkingLevels.map(level => <option key={level.value} value={level.value}>{level.label} — {level.hint}</option>)}
-          </select>
-        </label>
+        <EffortPicker value={options.effort} model={effortModel} chooseModel={chooseModel}
+          disabled={Boolean(job) || !!pausedThread} change={effort => setOptions({ ...options, effort })} />
       </div>
       <div className="chat-controls-end">
         {selector}
@@ -471,7 +464,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
       </div>
     </Modal>}
     {popup === 'preferences' && <Modal title="Response preferences" close={() => setPopup(null)}>
-      <p className="modal-copy">Choose how much detail to include in replies. The brain menu sets thinking effort separately. Models without effort controls receive prompt guidance.</p>
+      <p className="modal-copy">Choose how much detail to include in replies. The effort slider sets thinking effort separately. Models without effort controls receive prompt guidance.</p>
       <div className="preference-list">{(['Quick', 'Standard', 'Deep'] as const).map(detail =>
         <button type="button" key={detail} aria-pressed={options.detail === detail} onClick={() => setOptions({ ...options, detail })}>
           <span>{detail}<small>{detailInstructions[detail]}</small></span>{options.detail === detail && <Check size={18} />}

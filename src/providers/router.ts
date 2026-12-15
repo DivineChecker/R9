@@ -38,10 +38,11 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
     const purpose = (fallback ? 'Fallback · ' : '') + role
     const ask = async () => {
       const allowed = await approve({
-        title: 'Share workspace with ' + displayName(profile) + '?',
-        description: 'Allow this connection to receive prompts, chat history, session notes, relevant files and tool results across models and roles until reload or connection changes?',
+        kind: 'provider',
+        title: 'Connect to ' + displayName(profile),
+        description: 'Send prompts, chat history, notes, relevant files and tool results across models and roles until reload or connection changes.',
         detail: purpose + ' · ' + profile.model + '\n' + apiBase(profile) + (viaRelay(profile) ? '\nVia workspace relay' : '\nDirect browser connection'),
-        confirm: 'Allow connection',
+        confirm: 'Allow & send',
       }, signal)
       signal.throwIfAborted()
       if (!allowed) throw new ConsentDenied('Sharing declined. No request was sent to ' + displayName(profile) + '.')

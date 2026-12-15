@@ -446,6 +446,21 @@ export function App() {
         openLimits={() => setRunSettings(true)} previewKeys={keys} showSettings={showSettings}
         openWebSettings={() => job ? notify('Finish or stop the task before changing web access.') : setWebOpen(true)}
         providerLabel={displayName(destination) + (target === connection ? '' : ' · ' + options.mode + ' via ' + target.model)} composer={composer} transcript={transcript} notify={notify}
+        effortModel={modelTitle(allModels(destination.prefs).find(model => model.id === target.model) ?? { id: target.model }) || 'Choose model'}
+        chooseModel={target === connection ? showModels : showSettings}
+        connectionPrompt={approval?.kind === 'provider' && <section className="chat-box connect-inline" aria-label="Provider access"
+          onKeyDown={event => { if (event.key === 'Escape') approval.resolve(false) }}>
+          <div aria-live="polite">
+            <strong>{approval.title}</strong>
+            <div className="connect-destination">{approval.detail.split('\n').join(' · ')}</div>
+            <p>{approval.description}</p>
+          </div>
+          <div className="connect-actions">
+            {job === 'autopilot' && <button type="button" onClick={pause}>Pause</button>}
+            <button type="button" autoFocus onClick={() => approval.resolve(false)}>Cancel</button>
+            <button type="button" onClick={() => approval.resolve(true)}>{approval.confirm}<ArrowRight size={15} /></button>
+          </div>
+        </section>}
         selector={<button type="button" className="home-model" title="Choose model" ref={modelTrigger} disabled={!!job} aria-expanded={picker === 'enabled'} aria-haspopup="dialog" onClick={showModels}>
           <span>{modelTitle(allModels(connection.prefs).find(model => model.id === connection.model) ?? { id: connection.model }) || 'Choose model'}</span><ChevronDown size={16} />
         </button>} />
@@ -505,7 +520,7 @@ export function App() {
         change={(prefs, activate) => manager.change(managed.id, prefs, activate)} refreshing={!!status?.loading}
         error={status?.error ?? ''} refresh={() => void manager.refresh(managed)} configure={showSettings} manage
         close={() => { setPicker(null); requestAnimationFrame(() => composer.current?.focus()) }} />}
-      {approval && <Modal title={approval.title} close={() => approval.resolve(false)}><p className="modal-copy">{approval.description}</p><pre className="approval-detail">{approval.detail}</pre>
+      {approval && approval.kind !== 'provider' && <Modal title={approval.title} close={() => approval.resolve(false)}><p className="modal-copy">{approval.description}</p><pre className="approval-detail">{approval.detail}</pre>
         {approval.diff && <div className="editor-conflict"><LineDiff file={approval.diff} /></div>}
         <div className="modal-actions">{job === 'autopilot' && <><button type="button" className="secondary-button" onClick={pause}>Pause</button>
           <button type="button" className="secondary-button" onClick={stop}>Stop</button></>}<button type="button" autoFocus className="secondary-button" onClick={() => approval.resolve(false)}>{approval.decline ?? 'Deny'}</button><button type="button" className={'primary-button ' + (approval.danger ? 'danger-button' : '')} onClick={() => approval.resolve(true)}>{approval.confirm}</button></div>

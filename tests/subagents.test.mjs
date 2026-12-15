@@ -201,6 +201,6 @@ test('role routing uses the chosen connection and rate-limit backoff preserves a
   await Promise.all([route('1', 'Reviewer 1').request('coder', payload), route('2', 'Reviewer 2').request('coder', payload)])
   assert.deepEqual(delays, [900])
   assert.equal(notices.length, 1)
-  assert.match(notices[0], /Reviewer 1 · Share workspace/)
+  assert.match(notices[0], /Reviewer 1 · Connect to/)
   assert.deepEqual(attempts.sort(), ['1', '1', '2'])
 })
