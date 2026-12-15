@@ -9,7 +9,7 @@ import type { Estimate, Meter } from '../usage/ledger'
 export const limitFields = {
   rounds: { title: 'Model rounds', min: 1, max: 100 },
   tokens: { title: 'Total tokens', min: 512, max: 2_000_000 },
-  seconds: { title: 'Time in seconds', min: 5, max: 3600 },
+  seconds: { title: 'Idle timeout (seconds)', min: 5, max: 3600 },
 }
 export type Limits = Record<keyof typeof limitFields, number>
 export const defaultLimits: Limits = { rounds: 18, tokens: 2_000_000, seconds: 600 }

@@ -1,3 +1,4 @@
+import { modelProgress, type OnProgress } from './progress'
 import type { Meter } from '../usage/ledger'
 import { useWorkspace } from '../store/state'
 import { messagesFormat } from './connection'
@@ -10,16 +11,16 @@ import type { Connection } from './types'
 
 export const adapterFor = (config: Connection) => messagesFormat(config) ? anthropic : chat
 
-export async function sendMessage(config: Connection, payload: Payload, signal: AbortSignal, onText: (text: string) => void, onUsage?: (usage: Meter) => void) {
+export async function sendMessage(config: Connection, payload: Payload, signal: AbortSignal, onText: (text: string) => void, onUsage?: (usage: Meter) => void, progress?: OnProgress) {
   const adapter = adapterFor(config)
   const response = await apiRequest(config, adapter.path, signal, adapter.body(config, payload))
   return readResponse(config, response, onText, (input, output) => {
     useWorkspace.setState(state => ({ tokens: { input: state.tokens.input + input, output: state.tokens.output + output } }))
-  }, onUsage)
+  }, onUsage, progress)
 }
 
 export async function readResponse(config: Connection, response: Response, text: (value: string) => void,
-  count: (input: number, output: number) => void, onUsage?: (usage: Meter) => void) {
+  count: (input: number, output: number) => void, onUsage?: (usage: Meter) => void, progress?: OnProgress) {
   if (!response.body) throw new Error('The provider returned an empty response.')
   let input: number | undefined
   let output: number | undefined
@@ -46,6 +47,7 @@ export async function readResponse(config: Connection, response: Response, text:
       const inputDelta = (nextInput ?? 0) - (input ?? 0)
       const outputDelta = (nextOutput ?? 0) - (output ?? 0)
       if (inputDelta || outputDelta) count(inputDelta, outputDelta)
+      if (outputDelta > 0) progress?.({ kind: 'usage' })
       input = nextInput
       output = nextOutput
       onUsage?.({ input, output })
@@ -55,6 +57,12 @@ export async function readResponse(config: Connection, response: Response, text:
     if (item.error || item.type === 'error' || item.choices?.[0]?.error)
       throw providerFailure(config, item.choices?.[0]?.error ?? item)
     parser.consume(item)
+    if (progress) {
+      const messages = messagesFormat(config)
+      if (messages && Array.isArray(item.content)) {
+        for (const content_block of item.content) modelProgress({ content_block }, true, progress)
+      } else modelProgress(item, messages, progress)
+    }
     if (item.type === 'message_stop') done = true
   }
   function finish() {

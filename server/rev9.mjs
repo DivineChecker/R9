@@ -63,7 +63,9 @@ export async function relayRev9(request, send = (url, init) => globalThis.fetch(
     }
     const upstream = await send(upstreamURL.href, {
       method: request.method, body, redirect: 'manual',
-      signal: AbortSignal.timeout(listing ? 25_000 : 3_600_000),
+      // The browser monitors model inactivity. Propagate cancellation without
+      // imposing a fixed lifetime on the streamed response.
+      signal: listing ? AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]) : request.signal,
       headers: { ...authHeaders(key, anthropic), ...(listing ? {} : { 'Content-Type': 'application/json' }) },
     })
     if (upstream.status >= 300 && upstream.status < 400) return jsonError(502, 'Unexpected provider redirect.')
@@ -72,7 +74,7 @@ export async function relayRev9(request, send = (url, init) => globalThis.fetch(
       status: upstream.status,
       headers: { ...(upstream.headers.has('retry-after') && { 'Retry-After': upstream.headers.get('retry-after') }),
         'Content-Type': type.includes('text/event-stream') ? 'text/event-stream' : 'application/json',
-        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' },
     })
   } catch {
     return jsonError(502, 'The workspace could not reach the provider.')

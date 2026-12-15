@@ -322,7 +322,7 @@ test('thinking levels map to each provider and Auto preserves existing API defau
   assert.equal(body('gemini', 'gemini-3-flash', 'medium').reasoning_effort, 'medium')
   assert.equal(body('deepseek', 'deepseek-v4-pro', 'xhigh').reasoning_effort, 'max')
   const claude = body('anthropic', 'claude-sonnet-4-6', 'high')
-  assert.deepEqual(claude.thinking, { type: 'adaptive' })
+  assert.deepEqual(claude.thinking, { type: 'adaptive', display: 'summarized' })
   assert.deepEqual(claude.output_config, { effort: 'high' })
   assert.equal(claude.effort, undefined)
   assert.equal(body('anthropic', 'claude-sonnet-4-6', 'auto').thinking, undefined)
@@ -453,4 +453,75 @@ test('an omitted effort gets one compatibility retry, repeated errors and authen
   status = 401
   await assert.rejects(run(), error => error.authentication)
   assert.equal(seen.length, 3)
+})
+
+test('activity marks thinking, tools, text and growing usage but never shows raw private reasoning', async () => {
+  const progress = []
+  const run = async (p, events) => readResponse(p, new Response(stream(events) + '\n\ndata: [DONE]\n\n'),
+    () => {}, () => {}, undefined, event => progress.push(event))
+  await run(profile('openrouter'), [
+    delta({ reasoning_content: 'private value' }),
+    delta({ reasoning_details: [{ type: 'reasoning.summary', summary: 'Looking at file names.' }] }),
+    delta({ reasoning_details: [{ type: 'reasoning.encrypted', data: 'ciphertext' }] }),
+    delta({ tool_calls: [{ index: 0, id: 'call0', function: { name: 'readFile', arguments: '{"path":' } }] }),
+    delta({ tool_calls: [{ index: 0, function: { arguments: '"workspace-secret"}' } }] }, 'tool_calls'),
+    { usage: { completion_tokens: 30 } }, { usage: { completion_tokens: 30 } },
+  ])
+  assert.deepEqual(progress.map(e => e.kind), ['thinking', 'thinking', 'thinking', 'tool', 'tool', 'usage'])
+  assert.equal(progress[1].summary, 'Looking at file names.')
+  assert.doesNotMatch(JSON.stringify(progress), /private value|ciphertext|workspace-secret/)
+  progress.length = 0
+  await run(profile('anthropic'), [
+    { type: 'ping' },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Reviewing files.' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'private signature' } },
+    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Complete' } },
+    { type: 'message_stop' },
+  ])
+  assert.deepEqual(progress.map(e => e.kind), ['thinking', 'thinking', 'thinking', 'text'])
+  assert.equal(progress[1].summary, 'Reviewing files.')
+  assert.doesNotMatch(JSON.stringify(progress), /private signature/)
+})
+
+test('idle timer survives active streams across the old deadline and stops on silence', async t => {
+  const { inactivityTimer } = await import('../src/agent/inactivity.ts')
+  const { modelProgress } = await import('../src/providers/progress.ts')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  let expired = 0
+  const timer = inactivityTimer(5000, () => expired++)
+  for (const event of [delta({ reasoning: 'a' }), delta({ content: 'b' }), delta({ tool_calls: [{ function: { arguments: 'c' } }] })]) {
+    t.mock.timers.tick(4000)
+    modelProgress(event, false, timer.touch)
+    assert.equal(expired, 0)
+  }
+  t.mock.timers.tick(4999)
+  assert.equal(expired, 0)
+  modelProgress({ type: 'ping' }, true, timer.touch)
+  modelProgress(delta({ content: '' }), false, timer.touch)
+  t.mock.timers.tick(1)
+  assert.equal(expired, 1)
+  const stopped = inactivityTimer(5000, () => expired++)
+  stopped.stop()
+  t.mock.timers.tick(6000)
+  assert.equal(expired, 1)
+})
+
+test('activity is transient, bounded and redacts credentials across partial summary deltas', async t => {
+  const { useActivity, trackActivity } = await import('../src/agent/activity.ts')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const activity = trackActivity('local-test', ['secret-provider-value'], () => {})
+  const emit = activity.stream()
+  emit({ kind: 'thinking', summary: 'Checking secret-pro' })
+  t.mock.timers.tick(130)
+  assert.doesNotMatch(JSON.stringify(useActivity.getState()), /secret-pro/)
+  emit({ kind: 'thinking', summary: 'vider-value and other data' })
+  emit({ kind: 'tool', tool: 'readFile' })
+  activity.finish()
+  const record = useActivity.getState()['local-test']
+  assert.match(JSON.stringify(record), /Checking \[redacted\] and other data/)
+  assert.doesNotMatch(JSON.stringify(record), /secret-pro/)
+  assert.equal(record.steps.at(-1).label, 'Reading a file')
+  assert.doesNotMatch(JSON.stringify(useWorkspace.getState()), /Checking \[redacted\] and other data/)
 })

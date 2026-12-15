@@ -17,7 +17,7 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
   try {
     response = await fetch(transportURL(config, path), {
       method: listing ? 'GET' : 'POST', headers, body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(listing ? 30_000 : 3_600_000)]),
+      signal: listing ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal,
       credentials: relay ? 'same-origin' : 'omit', redirect: 'error', cache: 'no-store',
     })
   } catch (error) {
@@ -56,10 +56,15 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
       }
     }
     if (body && [400, 422].includes(response.status) &&
-        /reasoning(?:[_. ]effort)?|output_config|thinking|\beffort\b/i.test(reason) &&
+        /reasoning(?:[_. ]effort)?|output_config|thinking|display|\beffort\b/i.test(reason) &&
         /unsupported|not supported|does not support|unknown|not permitted|unrecognized|invalid|must be|not allowed/i.test(reason)) {
       const adjusted: Record<string, unknown> = { ...body }
       if (adjusted.reasoning_effort === 'none' && adjusted.tools) throw failure
+      if (anthropic && /display/i.test(reason) && 'thinking' in body &&
+        typeof body.thinking === 'object' && body.thinking && 'display' in body.thinking) {
+        const { display, ...thinking } = body.thinking
+        return apiRequest(config, path, signal, { ...body, thinking }, adjustedLimit)
+      }
       const fields = ['reasoning', 'reasoning_effort', 'thinking', 'output_config']
       if (fields.some(field => field in adjusted)) {
         for (const field of fields) delete adjusted[field]

@@ -54,7 +54,7 @@ Failures go back to the model as diagnostic data within the execution retry and 
 
 Select **Autopilot** beside Code, Ask and Plan, describe a goal and send it. The agent updates the task list as it plans, edits and runs checks. Only goal checks that actually pass against the current workspace can verify the run. A failed check stays open until it passes on rerun. If the same failure repeats, the agent is asked to change approach. The third occurrence ends the run.
 
-Use **Settings** on the Autopilot panel to set model rounds, total tokens and active seconds. **Run limits** in the mode menu also applies these limits to regular chat tasks. Fallback requests count as rounds. The app reserves an estimate before each request and reconciles against reported usage. Exact counts depend on the provider's tokenizer and usage reporting. The provider may report more than the estimate after a request has already run.
+Use **Settings** on the Autopilot panel to set model rounds, total tokens and the idle timeout in seconds. **Run limits** in the mode menu also applies these limits to regular chat tasks. Fallback requests count as rounds. The app reserves an estimate before each request and reconciles against reported usage. Exact counts depend on the provider's tokenizer and usage reporting. The provider may report more than the estimate after a request has already run.
 
 Autopilot can edit saved files and run isolated code without routine prompts. File deletion and Wikipedia searches need separate consent unless you enable the relevant setting before starting. An unsaved editor conflict always needs review, and each new model connection still asks for sharing consent.
 
@@ -225,6 +225,10 @@ In **Code** mode, ask the agent to run Python, JavaScript or a simulated shell c
 The agent asks before deleting files, running shell commands, or sending a Wikipedia search query. Sharing consent is separate for each connection. Workspace files and chat persist in the browser. Expand **Files** to edit files or download a saved file using its row button. The workspace file picker also supports individual downloads. **Download project ZIP** saves the workspace files and folders.
 
 ### Chat controls
+
+Expand the activity row above a reply to see elapsed time, tool steps and any public thinking summaries returned by the model. When a provider supplies only private reasoning or encrypted data, Studio shows the activity without exposing that content. The most recent 20 activity histories stay in memory for this tab and are excluded from chat exports and model context.
+
+**Idle timeout** replaces the fixed task deadline, using the same saved seconds setting. Text, thinking, tool calls and increasing output usage reset the timer for the task and its subagents. Empty keepalives do not. Active streams can run beyond that duration. Round, token and spending limits still apply. Pausing stops the timer and resuming starts a new idle interval.
 
 Open **Select effort** in the composer. Drag the slider or use the arrow keys to adjust thinking effort. The reset arrow restores Auto, which uses the provider default. Low, Medium, High and Extra high request increasing effort from supported models. Levels are mapped to provider capabilities and can increase token use and latency. Other models use prompt guidance. **Response preferences** controls answer detail independently. Autopilot keeps its original effort when resumed.
 

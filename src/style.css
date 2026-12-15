@@ -1051,3 +1051,20 @@ kbd { font: inherit; }
 .skill-list summary span span, .skill-list p { display: block; color: #c3c2bc; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .skill-list p { margin: 0 10px 12px 24px; white-space: pre-wrap; }
 .skill-buttons { margin: 0 0 15px 24px; }
+
+.task-thinking { margin: 16px 0 12px; color: #aaa9a5; font-size: 14px; line-height: 1.55; }
+.task-thinking summary { cursor: pointer; display: flex; align-items: center; gap: 7px; min-height: 32px; list-style: none; }
+.task-thinking summary::-webkit-details-marker { display: none; }
+.task-thinking summary:hover { color: #dddcd7; }
+.task-thinking summary:focus-visible { outline: 2px solid var(--orange); border-radius: 6px; }
+.task-thinking .thinking, .task-thinking summary > svg:first-child { flex: none; width: 23px; padding: 0; color: var(--orange); }
+.task-thinking .activity-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-time { flex: none; font-variant-numeric: tabular-nums; color: #9e9d99; }
+.task-thinking[open] summary > svg:last-child { transform: rotate(180deg); }
+.activity-history {
+  margin: 6px 0 0 30px; max-height: min(32vh, 300px); overflow: auto; scrollbar-width: thin;
+  border: 1px solid #ffffff12; border-radius: 14px; overflow-wrap: anywhere; padding: 10px 13px;
+}
+.activity-history > div + div { margin-top: 4px; }
+.activity-history p { white-space: pre-wrap; color: #cecdc8; margin: 4px 0 8px; }
+@media (prefers-reduced-motion: reduce) { .task-thinking .thinking i { animation: none; } }

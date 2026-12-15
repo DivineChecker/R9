@@ -48,5 +48,5 @@ export function claudeEffort(config: Connection, effort?: Effort) {
   const model = config.model.toLowerCase()
   if (!/claude-(?:opus|sonnet)-4[.-][678]|claude-(?:opus|sonnet|haiku|fable|mythos)-5/.test(model)) return {}
   const level = effort === 'xhigh' && /-4[.-]6/.test(model) ? 'max' : effort
-  return { thinking: { type: 'adaptive' }, output_config: { effort: level } }
+  return { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: level } }
 }

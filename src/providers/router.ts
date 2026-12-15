@@ -1,3 +1,4 @@
+import type { OnProgress } from './progress'
 import type { Meter } from '../usage/ledger'
 import type { BeforeSend } from '../agent/budget'
 import type { Approve } from '../agent/types'
@@ -29,7 +30,8 @@ function delay(ms: number, signal: AbortSignal) {
 export class ConsentDenied extends Error {}
 export function createRouter(directory: Directory, approved: Set<string>, approve: Approve, signal: AbortSignal,
   report: (message: string) => void, send = sendMessage, wait = delay, beforeSend?: BeforeSend,
-  scoped?: { target: Target; agent: string; consents: Map<string, Promise<void>> }) {
+  scoped?: { target: Target; agent: string; consents: Map<string, Promise<void>> },
+  progress?: OnProgress) {
   const current = new Map<Route, Target>()
   async function consent(profile: Profile, role: Route, fallback: boolean) {
     signal.throwIfAborted()
@@ -70,7 +72,7 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
       let completed = false
       let meter: Meter = {}
       try {
-        const result = await send(config, attempt?.payload ?? payload, signal, onText, value => { meter = value })
+        const result = await send(config, attempt?.payload ?? payload, signal, onText, value => { meter = value }, progress)
         completed = true
         if (attempt && meter.output === undefined)
           meter.estimatedOutput = Math.ceil(new TextEncoder().encode(JSON.stringify(result.replay.message)).length / 3)

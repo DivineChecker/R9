@@ -21,7 +21,7 @@ export function RunSettings({ config, save, close, autopilot }: {
           </label>
         })}
       </div>
-      <p className="modal-copy">Each request supports up to 1,000,000 context tokens and 128,000 output tokens, subject to model limits. Total tokens covers the whole task, including retries. Pausing stops the Autopilot timer.</p>
+      <p className="modal-copy">Each request supports up to 1,000,000 context tokens and 128,000 output tokens, subject to model limits. Total tokens covers the whole task, including retries. Only inactivity triggers the timeout. Incoming model output, thinking and tool calls reset it.</p>
       {autopilot && <>
         <label className="form-label">Concurrent subagents
           <select value={agentLimit(draft.maxAgents)} onChange={event => setDraft({ ...draft, maxAgents: Number(event.target.value) })}>
@@ -73,7 +73,7 @@ export function RunPanel({ run, busy, pause, stop, resume, settings, storageLost
     {storageLost && <p className="cp-warning">Browser storage could not save this progress.</p>}
     {run && <>
       <p className="autopilot-budget">
-        {run.usage.rounds}/{run.config.limits.rounds} rounds · {run.usage.tokens.toLocaleString()}/{run.config.limits.tokens.toLocaleString()} tokens estimated · {Math.floor(run.elapsedMs / 1000)}/{run.config.limits.seconds}s
+        {run.usage.rounds}/{run.config.limits.rounds} rounds · {run.usage.tokens.toLocaleString()}/{run.config.limits.tokens.toLocaleString()} tokens estimated · {Math.floor(run.elapsedMs / 1000)}s elapsed · {run.config.limits.seconds}s idle limit
       </p>
       {(run.usage.cost !== undefined || run.config.spendLimit !== undefined) && <p className="autopilot-budget">
         Estimated spend · {run.usage.cost === undefined ? '$0.00' : run.usage.unpriced === run.usage.rounds ? 'Cost unavailable' : usd(run.usage.cost)}

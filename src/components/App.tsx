@@ -1,5 +1,8 @@
 import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
 import { Fragment, type FormEvent, useEffect, useRef, useState } from 'react'
+import { Thinking } from './Thinking'
+import { trackActivity, useActivity } from '../agent/activity'
+import { inactivityTimer } from '../agent/inactivity'
 import { ChatContent } from './ChatContent'
 import { continuationOptions, CONTINUE_PROMPT, reviseChat, MAX_CHAT_PROMPT, revisionPrompt, type ChatRevision } from '../chat/threads'
 import { DownloadContext, downloads } from './Downloads'
@@ -97,6 +100,7 @@ export function App() {
     if (prefs.current.chat && chatScroll.current) chatScroll.current.scrollTop = chatScroll.current.scrollHeight
   }, [chat, runtime.plan, runtime.stage, checkpoints])
   useEffect(() => {
+    useActivity.setState({}, true)
     prefs.current.chat = true
     const transcript = chatScroll.current
     if (transcript) transcript.scrollTop = transcript.scrollHeight
@@ -190,10 +194,11 @@ export function App() {
     const started = Date.now()
     let ordinaryUsage = emptyUsage
     let ticker: ReturnType<typeof setInterval> | undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let idle: ReturnType<typeof inactivityTimer> | undefined
+    let activity: ReturnType<typeof trackActivity> | undefined
     let baseline: Awaited<ReturnType<typeof prepareAutopilotCheckpoint>> | undefined
     let finishCheckpoint: ReturnType<typeof startCheckpoint> | undefined
-    const elapsed = () => Math.min(limits.seconds * 1000, (resume?.elapsedMs ?? 0) + Math.max(0, Date.now() - started))
+    const elapsed = () => (resume?.elapsedMs ?? 0) + Math.max(0, Date.now() - started)
     try {
       if (isAuto) {
         const next = resume ? { ...resume, status: 'running' as const, reason: '' } :
@@ -212,6 +217,7 @@ export function App() {
         }))
       }
       prefs.current.chat = true
+      activity = trackActivity(streamId, [...keys, import.meta.env.VITE_ANTHROPIC_API_KEY ?? ''], () => idle?.touch(), resume?.elapsedMs)
       useRuntime.setState({ taskId: streamId, plan: [], stage: isAuto ? 'Saving starting checkpoint' : 'Planning' })
       if (isAuto) {
         baseline = await prepareAutopilotCheckpoint(streamId, !!resume?.checkpointReady)
@@ -227,9 +233,8 @@ export function App() {
         try { updateRun(streamId, { elapsedMs: elapsed() }) }
         catch (error) { controller.abort(error) }
       }
-      const left = limits.seconds * 1000 - elapsed()
-      if (left <= 0) throw new LimitReached('Time limit reached.')
-      timer = setTimeout(() => controller.abort(new LimitReached('Time limit reached.')), left)
+      idle = inactivityTimer(limits.seconds * 1000, () => controller.abort(
+        new LimitReached('No model activity for ' + limits.seconds + ' seconds. The task stopped.')))
       if (isAuto) ticker = setInterval(updateElapsed, 1000)
       const budget = enforceLimits(limits, () => isAuto ? live().usage : ordinaryUsage, usage => {
         if (isAuto) updateRun(streamId, { usage, elapsedMs: elapsed() })
@@ -251,7 +256,9 @@ export function App() {
         },
       })
       const beforeSend: BeforeSend = (profile, payload, agent) => {
-        if (elapsed() >= limits.seconds * 1000) throw new LimitReached('Time limit reached.')
+        controller.signal.throwIfAborted()
+        idle?.touch()
+        if (!agent) activity?.add('Waiting for the model')
         const effort = resume ? resume.effort : options.effort
         return budget(profile, { ...payload, effort }, agent)
       }
@@ -281,7 +288,7 @@ export function App() {
       const router = createRouter(manager.directory, manager.consent, isAuto ? agentApproval(queuedApproval, 'Main agent') : queuedApproval, controller.signal, message => {
         log(message)
         useRuntime.setState({ stage: message })
-      }, undefined, undefined, beforeSend)
+      }, undefined, undefined, beforeSend, undefined, activity.stream())
       const consents = new Map<string, Promise<void>>()
       const openAgentRouter: OpenAgentRouter = (agent, model, step) => {
         const target = subagentTarget(manager.directory, agent.role, model)
@@ -289,14 +296,14 @@ export function App() {
         return createRouter(manager.directory, manager.consent, agentApproval(queuedApproval, label), controller.signal, message => {
           step(message)
           log(label + ' · ' + message)
-        }, undefined, undefined, beforeSend, { target, agent: agent.id, consents })
+        }, undefined, undefined, beforeSend, { target, agent: agent.id, consents }, activity?.stream(label))
       }
 
       if (isAuto) {
         const outcome = await runAutopilot({ goal: text, router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
           update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents })
         clearInterval(ticker)
-        clearTimeout(timer)
+        idle.stop()
         const current = { ...live(), ...outcome, elapsedMs: elapsed() }
         const diff = finishCheckpoint?.(outcome.status === 'verified' ? 'completed' :
           outcome.status === 'paused' || outcome.status === 'stopped' || outcome.status === 'limited' ? 'stopped' : 'failed')
@@ -327,7 +334,8 @@ export function App() {
       }
     } finally {
       clearInterval(ticker)
-      clearTimeout(timer)
+      idle?.stop()
+      activity?.finish()
       await flushWorkspace()
       activeJob.current = null
       setJob('')
@@ -397,6 +405,7 @@ export function App() {
                     return url && typeof row.title === 'string' ? [{ title: row.title, url }] : []
                   }) : []
                 return <Fragment key={item.id}>
+                  {item.role === 'assistant' && <Thinking id={item.id} />}
                   {(item.text || item.outputLimit) && <article className={'chat-message ' + item.role}>
                     <div className="message-label">{item.role === 'assistant' ? <><Sparkles size={13} />Rev9 agent</> : 'You'}</div>
                     {item.text && <ChatContent text={item.text} user={item.role === 'user'} streaming={streaming} />}
@@ -435,7 +444,7 @@ export function App() {
                   disabled={messageActionsDisabled || versions.index === versions.others.length} onClick={() => switchVersion(versions.index + 1)}><ChevronRight size={16} /></button>
               </nav>}
               {runtime.plan.length > 0 && (job || !canContinue) && <div className="plan"><div><ListChecks size={16} />Current plan</div><ol>{runtime.plan.map((step, index) => <li key={index}>{step.action}{step.target && <span>{step.target}</span>}</li>)}</ol></div>}
-              {runtime.stage && <div className="thinking" role="status"><span>{runtime.stage}</span><i /><i /><i /></div>}
+              {runtime.stage && <div className="sr-only" role="status">{runtime.stage}</div>}
             </div>
   )
   return (
