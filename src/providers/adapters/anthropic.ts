@@ -1,9 +1,12 @@
+import { claudeEffort, effortPrompt } from '../thinking'
 import { type Adapter, type Block, history, parseInput, source } from './shared'
 
 export const anthropic: Adapter = {
   path: 'messages',
   body(config, payload) {
-    return { model: config.model, ...payload, messages: history(config, payload.messages) }
+    const { effort, system, messages, ...options } = payload
+    return { model: config.model, ...options, ...claudeEffort(config, effort),
+      system: effortPrompt(system, effort), messages: history(config, messages) }
   },
   parser(config, events) {
     const parts = new Map<number, Record<string, any>>()

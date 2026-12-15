@@ -1,9 +1,9 @@
 import type { tools } from '../../agent/tools'
-import type { ApiMessage, Replay, TextBlock, ToolBlock } from '../../agent/types'
+import type { Effort, ApiMessage, Replay, TextBlock, ToolBlock } from '../../agent/types'
 import type { Connection } from '../types'
 import { apiBase, messagesFormat } from '../connection'
 
-export type Payload = { system: string; messages: ApiMessage[]; tools?: typeof tools; stream: boolean; max_tokens: number }
+export type Payload = { effort?: Effort; system: string; messages: ApiMessage[]; tools?: typeof tools; stream: boolean; max_tokens: number }
 export type Block = ToolBlock | TextBlock
 export type Result = { blocks: Block[]; stopReason: string; replay: Replay }
 export type Events = { text: (value: string) => void; usage: (input?: number, output?: number) => void }

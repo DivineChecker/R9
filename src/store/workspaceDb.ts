@@ -200,7 +200,7 @@ function newRecord(workspace: Workspace): WorkspaceRecord {
 
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const messages = (value: unknown) => Array.isArray(value) && value.every(message => object(message) &&
   typeof message.id === 'string' && (message.role === 'user' || message.role === 'assistant') && typeof message.text === 'string')
 function thread(value: Record<string, unknown>) {
@@ -209,6 +209,9 @@ function thread(value: Record<string, unknown>) {
 
 function validWorkspace(value: unknown): value is Workspace {
   return object(value) && thread(value) && typeof value.active === 'string' &&
+    (value.chatVersions === undefined || (object(value.chatVersions) && Object.entries(value.chatVersions).every(([id, versions]) =>
+      object(versions) && count(versions.index) && Array.isArray(versions.others) && versions.index <= versions.others.length &&
+      versions.others.every((item: unknown) => object(item) && thread(item) && Array.isArray(item.chat) && item.chat[0]?.id === id)))) &&
     (value.usage === undefined || validUsageLedger(value.usage)) &&
     (value.github === undefined || validGitHubSource(value.github)) &&
     (value.titles === undefined || (object(value.titles) && Object.values(value.titles).every(title => typeof title === 'string'))) &&

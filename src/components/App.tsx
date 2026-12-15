@@ -1,7 +1,7 @@
-import { ArrowRight, ChevronDown, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
 import { Fragment, type FormEvent, useEffect, useRef, useState } from 'react'
 import { ChatContent } from './ChatContent'
-import { continuationOptions, CONTINUE_PROMPT, forkChat, MAX_CHAT_PROMPT, revisionPrompt, type ChatRevision } from '../chat/threads'
+import { continuationOptions, CONTINUE_PROMPT, reviseChat, MAX_CHAT_PROMPT, revisionPrompt, type ChatRevision } from '../chat/threads'
 import { DownloadContext, downloads } from './Downloads'
 import { redact, redactKnownCredentials } from '../workspace/exports'
 import { useEditor } from '../store/editor'
@@ -25,7 +25,7 @@ import { useConnections } from '../providers/useConnections'
 import { createRouter, primary } from '../providers/router'
 import { displayName } from '../providers/directory'
 import { messageOf, uid } from '../shared'
-import { log, switchThread, useRuntime, useWorkspace } from '../store/state'
+import { log, switchThread, switchVersion, useRuntime, useWorkspace } from '../store/state'
 import { flushWorkspace, useProjects } from '../store/workspaceStorage'
 import { CHAT_OPTIONS_KEY, getSaved, setSaved } from '../store/storage'
 import { prepareAutopilotCheckpoint, saveAutopilotPause, startCheckpoint, useCheckpoints } from '../store/checkpoints'
@@ -43,6 +43,7 @@ export function App() {
   const [options, setOptions] = useState<ChatOptions>(() => getSaved(CHAT_OPTIONS_KEY, { mode: 'Code', detail: 'Standard' }))
   useEffect(() => { setSaved(CHAT_OPTIONS_KEY, options) }, [options])
   const chat = useWorkspace(state => state.chat)
+  const versions = useWorkspace(state => state.chatVersions?.[state.chat[0]?.id])
   const ledger = useWorkspace(state => state.usage)
   const runtime = useRuntime()
   const { config, run, storageLost } = useAutopilot()
@@ -177,9 +178,10 @@ export function App() {
       return
     }
     const streamId = resume?.id ?? uid()
-    const goalId = resume?.goalId ?? uid()
-    const branch = revision && forkChat(workspace, revision, text, goalId, streamId, uid())
-    if (revision && !branch) { notify('This message is no longer available.'); return }
+    const newGoalId = resume?.goalId ?? uid()
+    const revised = revision && reviseChat(workspace, revision, text, newGoalId, streamId)
+    const goalId = revised?.chat.at(-2)?.id ?? newGoalId
+    if (revision && !revised) { notify('This message is no longer available.'); return }
     const controller = new AbortController()
     activeJob.current = controller
     setJob(isAuto ? 'autopilot' : 'agent')
@@ -195,11 +197,11 @@ export function App() {
     try {
       if (isAuto) {
         const next = resume ? { ...resume, status: 'running' as const, reason: '' } :
-          newRun({ id: streamId, goalId, thread: branch?.chat[0]?.id ?? workspace.chat[0]?.id ?? goalId, config, detail: options.detail })
+          newRun({ id: streamId, goalId, thread: revised?.chat[0]?.id ?? workspace.chat[0]?.id ?? goalId, config, detail: options.detail, effort: options.effort })
         if (!saveAutopilot({ run: next })) throw new Error('Browser storage must be available to start or resume Autopilot.')
       }
-      if (branch) {
-        useWorkspace.setState(branch)
+      if (revised) {
+        useWorkspace.setState(revised)
         useRuntime.setState({ log: [], terminal: [], lastResult: null })
         setEditing(null)
       } else if (!resume) {
@@ -250,7 +252,8 @@ export function App() {
       })
       const beforeSend: BeforeSend = (profile, payload, agent) => {
         if (elapsed() >= limits.seconds * 1000) throw new LimitReached('Time limit reached.')
-        return budget(profile, payload, agent)
+        const effort = resume ? resume.effort : options.effort
+        return budget(profile, { ...payload, effort }, agent)
       }
       const queuedApproval = serialApprovals(approve)
       const taskMessage = () => useWorkspace.getState().chat.find(item => item.id === streamId)
@@ -366,7 +369,7 @@ export function App() {
     return () => window.removeEventListener('keydown', shortcut)
   })
   function send(event: FormEvent) { event.preventDefault(); void agent() }
-  const visibleRun = run && (run.thread === chat[0]?.id || run.status === 'paused' || job === 'autopilot') ? run : null
+  const visibleRun = run && (chat.some(message => message.id === run.id) || run.status === 'paused' || job === 'autopilot') ? run : null
   const panel = visibleRun || options.mode === 'Autopilot'
     ? <RunPanel run={visibleRun} busy={!!job} pause={pause} stop={() => void stopRun()} resume={resumeRun}
         storageLost={storageLost} stage={runtime.stage} settings={() => setRunSettings(true)} />
@@ -402,10 +405,10 @@ export function App() {
                       {showContinue && <button type="button" className="cp-action" disabled={messageActionsDisabled}
                         onClick={() => void agent('', undefined, undefined, undefined, item.id)}><ArrowRight size={14} />Continue</button>}
                       {item.role === 'user'
-                        ? <button type="button" className="cp-action" title="Edit and resend in a new chat branch" disabled={messageActionsDisabled}
+                        ? <button type="button" className="cp-action" title="Edit and resend in this chat" disabled={messageActionsDisabled}
                             onClick={() => setEditing({ id: item.id, text: item.text })}><Pencil size={13} />Edit</button>
                         : revisionPrompt(chat, { kind: 'regenerate', messageId: item.id }) && <button type="button" className="cp-action"
-                            title="Regenerate in a new chat branch" disabled={messageActionsDisabled}
+                            title="Regenerate in this chat" disabled={messageActionsDisabled}
                             onClick={() => void agent('', undefined, { kind: 'regenerate', messageId: item.id })}><RotateCw size={14} />Regenerate</button>}
                     </div>}
                   </article>}
@@ -424,6 +427,13 @@ export function App() {
                     label={task && (task.changes.length || task.addedFolders.length || task.deletedFolders.length) ? 'Review sandbox files' : undefined} />}
                 </Fragment>
               })}
+              {versions && <nav className="chat-versions" aria-label="Chat versions">
+                <button type="button" className="icon-button" aria-label="Previous chat version"
+                  disabled={messageActionsDisabled || versions.index === 0} onClick={() => switchVersion(versions.index - 1)}><ChevronLeft size={16} /></button>
+                <span aria-live="polite">Version {versions.index + 1} of {versions.others.length + 1}</span>
+                <button type="button" className="icon-button" aria-label="Next chat version"
+                  disabled={messageActionsDisabled || versions.index === versions.others.length} onClick={() => switchVersion(versions.index + 1)}><ChevronRight size={16} /></button>
+              </nav>}
               {runtime.plan.length > 0 && (job || !canContinue) && <div className="plan"><div><ListChecks size={16} />Current plan</div><ol>{runtime.plan.map((step, index) => <li key={index}>{step.action}{step.target && <span>{step.target}</span>}</li>)}</ol></div>}
               {runtime.stage && <div className="thinking" role="status"><span>{runtime.stage}</span><i /><i /><i /></div>}
             </div>
@@ -449,7 +459,7 @@ export function App() {
           event.preventDefault()
           void agent(editing.text, undefined, { kind: 'edit', messageId: editing.id })
         }}>
-          <p className="modal-copy">The edit starts a new chat branch using your current workspace. The original conversation stays in Chats.</p>
+          <p className="modal-copy">Resend from this turn using your current workspace. You can return to the previous version in this chat.</p>
           <label className="form-label">Message
             <textarea className="chat-edit-box" autoFocus required maxLength={MAX_CHAT_PROMPT} value={editing.text}
               onChange={event => setEditing({ ...editing, text: event.target.value })}

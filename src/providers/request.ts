@@ -1,3 +1,4 @@
+import { log } from '../store/state'
 import { providerFailure } from './errors'
 import { authHeaders } from '../../server/providers.mjs'
 import { messagesFormat, transportURL, viaRelay } from './connection'
@@ -30,6 +31,17 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
     const failure = providerFailure(config, data, response.status, response.headers.get('retry-after'))
     if (failure.authentication) throw failure
     const reason = failure.message
+    if (body && [400, 422].includes(response.status) &&
+        /reasoning(?:[_. ]effort)?|output_config|thinking|\beffort\b/i.test(reason) &&
+        /unsupported|not supported|does not support|unknown|not permitted|unrecognized|invalid|must be|not allowed/i.test(reason)) {
+      const adjusted: Record<string, unknown> = { ...body }
+      const fields = ['reasoning', 'reasoning_effort', 'thinking', 'output_config']
+      if (fields.some(field => field in adjusted)) {
+        for (const field of fields) delete adjusted[field]
+        log('Model rejected the thinking setting. Retrying with prompt guidance only.', 'warn')
+        return apiRequest(config, path, signal, adjusted)
+      }
+    }
     // Some gateways implement only the original Chat Completions parameters.
     if (path === 'chat/completions' && body && [400, 422].includes(response.status)) {
       const adjusted: Record<string, unknown> = { ...body }

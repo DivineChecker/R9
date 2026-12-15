@@ -8,4 +8,5 @@ export type Approval = { title: string; description: string; detail: string; con
 export type Approve = (approval: Approval, signal?: AbortSignal) => Promise<boolean>
 export type AgentMode = 'Code' | 'Ask' | 'Plan' | 'Autopilot'
 export type Detail = 'Quick' | 'Standard' | 'Deep'
-export type ChatOptions = { mode: AgentMode; detail: Detail }
+export type Effort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh'
+export type ChatOptions = { mode: AgentMode; detail: Detail; effort?: Effort }

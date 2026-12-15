@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowUp,
   Bot,
+  Brain,
   BookOpen,
   Bug,
   Check,
@@ -35,6 +36,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { chatTitle, MAX_CHAT_PROMPT, MAX_CHAT_TITLE } from '../chat/threads'
+import { thinkingLevels } from '../providers/thinking'
 import { detailInstructions } from '../agent/prompts'
 import type { ChatOptions } from '../agent/types'
 import { own } from '../shared'
@@ -122,6 +124,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
+  const thinking = thinkingLevels.find(level => level.value === options.effort) ?? thinkingLevels[0]
   const history = [chat, ...threads.map(item => item.chat)].filter(messages => messages.length)
   const deleting = history.find(messages => messages[0].id === deleteId)
   const query = search?.trim().toLowerCase()
@@ -292,9 +295,17 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
             <choice.icon size={18} /><span>{choice.title}<small>{choice.info}</small></span>{options.mode === choice.title && <Check size={15} />}
           </button>)}<button type="button" onClick={() => { setPopup(null); openLimits() }}><Settings size={17} />Run limits</button></div>}
         </div>
-        <div className="detail-picker" role="group" aria-label="Response depth">
-          {(['Quick', 'Standard', 'Deep'] as const).map(detail => <button key={detail} type="button" aria-pressed={options.detail === detail} onClick={() => setOptions({ ...options, detail })}>{detail}</button>)}
-        </div>
+        <label className="thinking-picker" title={'Thinking effort · ' + thinking.hint}>
+          <Brain size={16} aria-hidden="true" />
+          <span>{thinking.label}</span><ChevronDown size={13} aria-hidden="true" />
+          <select aria-label="Thinking effort" value={thinking.value} disabled={Boolean(job) || !!pausedThread}
+            onChange={event => {
+              const level = thinkingLevels.find(item => item.value === event.target.value)
+              if (level) setOptions({ ...options, effort: level.value })
+            }}>
+            {thinkingLevels.map(level => <option key={level.value} value={level.value}>{level.label} — {level.hint}</option>)}
+          </select>
+        </label>
       </div>
       <div className="chat-controls-end">
         {selector}
@@ -350,9 +361,11 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
           {matchesSearch.length ? <div className="thread-list">{matchesSearch.map(messages => {
             const { id } = messages[0]
             const title = chatTitle(messages, titles)
+            const legacy = / (\((?:edited|regenerated)\))$/.exec(title)
             return <div className="listing-row" key={id}>
               <button type="button" className="listing-main" title={title} aria-current={messages === chat} onClick={() => chooseChat(id)}>
-                <MessageSquare size={16} /><span>{title}</span>
+                <MessageSquare size={16} /><span>{legacy ? title.slice(0, legacy.index) : title}</span>
+                {legacy && <small className="legacy-revision">{legacy[1] === '(edited)' ? 'Edited' : 'Retry'}</small>}
               </button>
               <IconButton className="row-action" title={'Rename chat · ' + title} disabled={Boolean(job)}
                 onClick={() => setRenaming({ id, title })}><Pencil size={14} /></IconButton>
@@ -458,7 +471,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
       </div>
     </Modal>}
     {popup === 'preferences' && <Modal title="Response preferences" close={() => setPopup(null)}>
-      <p className="modal-copy">Choose how much detail the agent should include.</p>
+      <p className="modal-copy">Choose how much detail to include in replies. The brain menu sets thinking effort separately. Models without effort controls receive prompt guidance.</p>
       <div className="preference-list">{(['Quick', 'Standard', 'Deep'] as const).map(detail =>
         <button type="button" key={detail} aria-pressed={options.detail === detail} onClick={() => setOptions({ ...options, detail })}>
           <span>{detail}<small>{detailInstructions[detail]}</small></span>{options.detail === detail && <Check size={18} />}

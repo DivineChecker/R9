@@ -1,3 +1,4 @@
+import { chatEffort, effortPrompt } from '../thinking'
 import { uid } from '../../shared'
 import { type Adapter, type Block, history, parseInput, source } from './shared'
 
@@ -11,7 +12,9 @@ export const chat: Adapter = {
       type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.input_schema },
     }))
     return {
-      model: config.model, messages: [{ role: 'system', content: payload.system }, ...history(config, payload.messages)],
+      model: config.model,
+      ...chatEffort(config, payload.effort),
+      messages: [{ role: 'system', content: effortPrompt(payload.system, payload.effort) }, ...history(config, payload.messages)],
       stream: payload.stream, ...(functions?.length && { tools: functions }),
       ...(config.provider === 'openai' ? { max_completion_tokens: payload.max_tokens } : { max_tokens: payload.max_tokens }),
       ...(payload.stream && !['openrouter', 'mistral'].includes(config.provider) && { stream_options: { include_usage: true } }),

@@ -299,3 +299,48 @@ test('full HTTP flow uses distinct keys, a streaming rate limit rolls back, and 
   assert.equal(shown, 'Hello!')
   assert.deepEqual(events, ['openrouter', 500, 'anthropic'])
 })
+
+test('thinking levels map to each provider and Auto preserves existing API defaults', () => {
+  function body(provider, model, effort) {
+    const config = profile(provider, model)
+    return adapterFor(config).body(config, { ...payload, effort })
+  }
+  const openrouter = body('openrouter', 'gemini-4-neon', 'xhigh')
+  assert.deepEqual(openrouter.reasoning, { effort: 'xhigh' })
+  assert.equal(openrouter.reasoning_effort, undefined)
+  assert.equal(openrouter.max_tokens, payload.max_tokens)
+  assert.equal(body('openai', 'gpt-5.2', 'xhigh').reasoning_effort, 'xhigh')
+  assert.equal(body('openai', 'gpt-5', 'xhigh').reasoning_effort, 'high')
+  assert.equal(body('gemini', 'gemini-3-flash', 'medium').reasoning_effort, 'medium')
+  assert.equal(body('deepseek', 'deepseek-v4-pro', 'xhigh').reasoning_effort, 'max')
+  const claude = body('anthropic', 'claude-sonnet-4-6', 'high')
+  assert.deepEqual(claude.thinking, { type: 'adaptive' })
+  assert.deepEqual(claude.output_config, { effort: 'high' })
+  assert.equal(claude.effort, undefined)
+  assert.equal(body('anthropic', 'claude-sonnet-4-6', 'auto').thinking, undefined)
+  assert.equal(body('openrouter', 'a', 'auto').reasoning, undefined)
+  assert.deepEqual(body('openai', 'gpt-5.2', 'auto'), body('openai', 'gpt-5.2'))
+  const basic = body('openai', 'gpt-4o', 'low')
+  assert.equal(basic.reasoning_effort, undefined)
+  assert.match(basic.messages[0].content, /direct approach/)
+})
+
+test('an explicit reasoning rejection retries without native settings, authentication errors stop', async t => {
+  const { apiRequest } = await import('../src/providers/request.ts')
+  const config = profile('openrouter')
+  const body = adapterFor(config).body(config, { ...payload, effort: 'high' })
+  const sent = []
+  let status = 400
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const data = JSON.parse(options.body)
+    sent.push(data)
+    return data.reasoning ? Response.json({ error: { message: 'Unsupported reasoning parameter' } }, { status }) : Response.json({})
+  })
+  await apiRequest(config, 'chat/completions', new AbortController().signal, body)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].reasoning, undefined)
+  assert.deepEqual(sent[1].messages, sent[0].messages)
+  status = 401
+  await assert.rejects(apiRequest(config, 'chat/completions', new AbortController().signal, body), error => error.authentication)
+  assert.equal(sent.length, 3)
+})

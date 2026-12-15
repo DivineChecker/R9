@@ -2,7 +2,7 @@ import type { TestRun } from '../testing/run'
 import type { PendingRun } from '../sandbox/outputs'
 import { create } from 'zustand'
 import type { RunResult } from '../sandbox/types'
-import { MAX_CHAT_TITLE } from '../chat/threads'
+import { MAX_CHAT_TITLE, selectVersion } from '../chat/threads'
 import { uid } from '../shared'
 import { INITIAL_FILES } from '../workspace/starter'
 import type { LogItem, PlanStep, TermItem, Workspace } from './types'
@@ -37,6 +37,13 @@ function clearConversationActivity() {
   useRuntime.setState({ plan: [], log: [], terminal: [], lastResult: null })
 }
 
+export function switchVersion(index: number) {
+  const next = selectVersion(useWorkspace.getState(), index)
+  if (!next) return
+  useWorkspace.setState(next)
+  clearConversationActivity()
+}
+
 export function switchThread(id?: string) {
   const state = useWorkspace.getState()
   if (id && id === state.chat[0]?.id) return
@@ -61,15 +68,17 @@ export function renameThread(id: string, name: string): boolean {
 export function deleteThread(id: string): boolean {
   const { chat, threads, titles } = useWorkspace.getState()
   const nextTitles = { ...titles }
+  const chatVersions = { ...useWorkspace.getState().chatVersions }
+  delete chatVersions[id]
   delete nextTitles[id]
   if (chat[0]?.id === id) {
-    useWorkspace.setState({ ...emptyConversation, titles: nextTitles })
+    useWorkspace.setState({ ...emptyConversation, titles: nextTitles, chatVersions })
     clearConversationActivity()
     return true
   }
 
   const remaining = threads.filter(item => item.chat[0]?.id !== id)
   if (remaining.length === threads.length) return false
-  useWorkspace.setState({ threads: remaining, titles: nextTitles })
+  useWorkspace.setState({ threads: remaining, titles: nextTitles, chatVersions })
   return true
 }

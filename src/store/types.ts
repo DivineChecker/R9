@@ -20,6 +20,7 @@ export type Workspace = {
   autoSkills?: boolean
   usage?: UsageLedger
   titles?: Record<string, string>
+  chatVersions?: Record<string, { index: number; others: Thread[] }>
   github?: GitHubSource
   threads: Thread[]; chat: Chat[]; memory: string; summarized: number; tokens: { input: number; output: number }
 }

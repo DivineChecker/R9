@@ -1,3 +1,4 @@
+import type { ChatOptions } from '../agent/types'
 import type { AgentStatus } from '../agent/team/types'
 import { create } from 'zustand'
 import { defaultLimits, emptyUsage, type Limits, type Usage } from '../agent/budget'
@@ -12,7 +13,7 @@ export type Step = { title: string; status: typeof stepStates[number] }
 export type Check = { name: string; ok: boolean; detail: string; version: string }
 export type RunStatus = 'running' | 'paused' | 'stopped' | 'limited' | 'failed' | 'verified' | 'unverified'
 export type AutoRun = {
-  id: string; thread: string; goalId: string; config: RunConfig; detail: 'Quick' | 'Standard' | 'Deep'
+  id: string; thread: string; goalId: string; config: RunConfig; detail: ChatOptions['detail']; effort?: ChatOptions['effort']
   status: RunStatus; reason: string; steps: Step[]; checks: Check[]; failures: Record<string, number>
   elapsedMs: number; usage: Usage; checkpointReady: boolean; agents?: AgentStatus[]
 }
@@ -50,7 +51,7 @@ export function forgetAutopilot(id: string) {
   } catch { /* The removed project's ID won't be reused. */ }
 }
 
-export function newRun(data: Pick<AutoRun, 'id' | 'thread' | 'goalId' | 'detail' | 'config'>): AutoRun {
+export function newRun(data: Pick<AutoRun, 'id' | 'thread' | 'goalId' | 'detail' | 'effort' | 'config'>): AutoRun {
   return {
     ...data, status: 'running', reason: '', steps: [], checks: [], failures: {},
     elapsedMs: 0, usage: emptyUsage, checkpointReady: false,

@@ -16,7 +16,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { deleteThread, log, renameThread, switchThread, useRuntime, useWorkspace } = await import('../src/store/state.ts')
 const { workspaceDatabase } = await import('../src/store/workspaceDb.ts')
 const { openWorkspace, flushWorkspace } = await import('../src/store/workspaceStorage.ts')
-const { chatTitle, forkChat } = await import('../src/chat/threads.ts')
+const { chatTitle, reviseChat, selectVersion } = await import('../src/chat/threads.ts')
 const { highlightCode } = await import('../src/chat/highlight.ts')
 await openWorkspace()
 const db = workspaceDatabase()
@@ -81,7 +81,7 @@ test('confirmed names survive persistence and switching, and deletion removes on
   assert.deepEqual(after.files, files)
 })
 
-test('editing and regenerating older turns preserve history and only reuse summaries that precede the branch', () => {
+test('regenerating and editing keep a single chat with independent versions and summaries', async () => {
   const initial = [
     { id: 'first', role: 'user', text: 'First turn' },
     { id: 'checkpoint', role: 'assistant', text: 'First reply' },
@@ -90,21 +90,33 @@ test('editing and regenerating older turns preserve history and only reuse summa
     { id: 'third', role: 'user', text: 'Later turn' },
   ]
   const state = { ...useWorkspace.getState(), chat: initial, threads: [archived], memory: 'First turn summary', summarized: 2, titles: { first: 'First project' } }
-  const retry = forkChat(state, { kind: 'regenerate', messageId: 'reply' }, 'Second turn', 'new-user', 'new-reply', 'branch')
-  assert.deepEqual(retry.chat.map(item => item.id), ['branch', 'checkpoint', 'new-user', 'new-reply'])
-  assert.equal(retry.chat[2].text, 'Second turn')
-  assert.equal(retry.threads[0].chat, initial)
-  assert.equal(initial[0].id, 'first')
+  const retry = reviseChat(state, { kind: 'regenerate', messageId: 'reply' }, 'Second turn', 'new-user', 'new-reply')
+  assert.deepEqual(retry.chat.map(item => item.id), ['first', 'checkpoint', 'new-user', 'new-reply'])
+  assert.equal(retry.chatVersions.first.others[0].chat, initial)
   assert.equal(retry.memory, state.memory)
   assert.equal(retry.summarized, 2)
-  assert.equal(retry.titles.first, 'First project')
-  assert.equal(chatTitle(retry.chat, retry.titles), 'First project (regenerated)')
-  const edit = forkChat(state, { kind: 'edit', messageId: 'first' }, 'Edited turn', 'edit-user', 'edit-reply', 'unused')
+  const edit = reviseChat({ ...state, ...retry }, { kind: 'edit', messageId: 'first' }, 'Edited turn', 'edit-user', 'edit-reply')
   assert.deepEqual(edit.chat.map(item => item.text), ['Edited turn', ''])
-  assert.equal(edit.threads[0].chat, initial)
+  assert.equal(edit.chat[0].id, 'first')
   assert.equal(edit.memory, '')
   assert.equal(edit.summarized, 0)
-  assert.equal(forkChat(state, { kind: 'regenerate', messageId: 'second' }, 'No reply', 'u', 'r', 'b'), undefined)
+  assert.equal(reviseChat(state, { kind: 'regenerate', messageId: 'second' }, 'No reply', 'u', 'r'), undefined)
+  useWorkspace.setState({ ...state, ...edit })
+  assert.equal(await flushWorkspace(), true)
+  const { workspace: saved } = await db.read()
+  assert.deepEqual(saved.threads, [archived])
+  assert.equal(chatTitle(saved.chat, saved.titles), 'First project')
+  assert.equal(saved.chatVersions.first.index, 2)
+  assert.equal(selectVersion(saved, 3), undefined)
+  const original = selectVersion(saved, 0)
+  assert.deepEqual(original.chat, initial)
+  assert.equal(original.memory, state.memory)
+  assert.deepEqual(selectVersion({ ...saved, ...original }, 1).chat, retry.chat)
+  assert.deepEqual(selectVersion({ ...saved, ...original }, 2).chat, edit.chat)
+  switchThread('archived')
+  assert.equal(deleteThread('first'), true)
+  assert.deepEqual(useWorkspace.getState().chatVersions, {})
+  assert.deepEqual(useWorkspace.getState().files, state.files)
 })
 
 test('chat code highlighting uses language aliases and returns spans of the original text', async () => {

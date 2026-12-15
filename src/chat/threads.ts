@@ -33,20 +33,41 @@ export function revisionPrompt(chat: Chat[], revision: ChatRevision) {
   }
 }
 
-export function forkChat(state: Workspace, revision: ChatRevision, text: string, goalId: string, replyId: string, branchId: string) {
+// The active transcript stays in the normal chat fields. Alternate versions
+// retain their own summaries and messages without occupying sidebar entries.
+function allVersions(state: Workspace) {
+  const { chat, memory, summarized } = state
+  const versions = state.chatVersions?.[chat[0].id]
+  const snapshots = versions?.others.slice() ?? []
+  snapshots.splice(versions?.index ?? 0, 0, { chat, memory, summarized })
+  return snapshots
+}
+
+export function reviseChat(state: Workspace, revision: ChatRevision, text: string, goalId: string, replyId: string) {
   const prompt = revisionPrompt(state.chat, revision)
   if (!prompt || !text.trim() || text.length > MAX_CHAT_PROMPT) return
+  const id = state.chat[0].id
+  const others = allVersions(state)
   const prefix = state.chat.slice(0, prompt.index)
-  if (prefix.length) prefix[0] = { ...prefix[0], id: branchId }
-  const chat = [...prefix, { id: goalId, role: 'user', text } as const, { id: replyId, role: 'assistant', text: '' } as const]
+  const chat: Chat[] = [
+    ...prefix,
+    { id: prompt.index === 0 ? id : goalId, role: 'user', text },
+    { id: replyId, role: 'assistant', text: '' },
+  ]
   const retainContext = state.summarized <= prompt.index
-  const suffix = revision.kind === 'edit' ? ' (edited)' : ' (regenerated)'
-  const title = chatTitle(state.chat, state.titles).slice(0, MAX_CHAT_TITLE - suffix.length) + suffix
   return {
     chat,
-    threads: [{ chat: state.chat, memory: state.memory, summarized: state.summarized }, ...state.threads],
-    titles: { ...state.titles, [chat[0].id]: title },
+    chatVersions: { ...state.chatVersions, [id]: { index: others.length, others } },
     memory: retainContext ? state.memory : '',
     summarized: retainContext ? state.summarized : 0,
   }
+}
+
+export function selectVersion(state: Workspace, index: number) {
+  const id = state.chat[0]?.id
+  const versions = state.chatVersions?.[id]
+  if (!versions || !Number.isInteger(index) || index === versions.index || index < 0 || index > versions.others.length) return
+  const others = allVersions(state)
+  const [selected] = others.splice(index, 1)
+  return { ...selected, chatVersions: { ...state.chatVersions, [id]: { index, others } } }
 }
