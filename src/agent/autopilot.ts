@@ -1,3 +1,4 @@
+import { createVerifier } from './verification'
 import { customSkillData } from '../skills/catalog'
 import { type Router, ConsentDenied } from '../providers/router'
 import { usd } from '../usage/pricing'
@@ -77,6 +78,9 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   const clean = (value: string) => redact(value, keys)
   const team = openAgentRouter && createDelegation({ get, update, signal, approve, openRouter: openAgentRouter, clean, runSandbox })
   const available = team?.max ? [...enabled, ...delegationTools] : enabled
+  const verifier = createVerifier(signal, keys, { sandbox: runSandbox })
+  const automatic = 'Rev9 automatic checks'
+  const namedChecks = () => get().checks.filter(check => check.name !== automatic)
   let execution: RunResult | undefined
   let finish: string | undefined
   const session = createToolSession(enabled, signal, openAgentRouter ? agentApproval(approve, 'Main agent') : approve, 0, {
@@ -111,7 +115,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       update({ steps: steps.map((step, i) => i === index ? { ...step, status } : step) })
       return result('Step updated.')
     }
-    if (!get().steps.length && ['writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck'].includes(call.name))
+    if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck'].includes(call.name))
       return result('Publish a plan with setPlan before edits or sandbox execution.', true)
     if (team && (call.name === 'mergeAgentChanges' || call.name === 'readAgentChange')) return team.review(call)
     execution = undefined
@@ -120,15 +124,17 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     let version = ''
     if (check) {
       name = clean(textParam(call.input, 'name', 100)).trim()
-      if (!name || !['python', 'javascript'].includes(String(call.input.language)))
+      if (!name || name === automatic || !['python', 'javascript'].includes(String(call.input.language)))
         return result('Provide a check name and Python or JavaScript.', true)
-      if (get().checks.length >= 12 && !get().checks.some(item => item.name === name))
-        return result('Use an existing check name. This run already has 12 tracked checks.', true)
+      if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
+        return result('Use an existing check name. This run already has 12 named checks.', true)
       version = await workspaceVersion()
       signal.throwIfAborted()
     }
     const response = await session.toolCall(check ? { ...call, name: 'runCode' } : call)
     signal.throwIfAborted()
+    if (['editFile', 'writeFile', 'createFile', 'deleteFile'].includes(call.name))
+      verifier.recordEdit(String(call.input.path), response.is_error ? response.content : undefined)
     const observed = execution as RunResult | undefined
     if (check && observed) {
       const current = get()
@@ -148,6 +154,27 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     return response
   }
 
+  async function assess(): Promise<{ status: RunStatus; reason: string } | string> {
+    const version = await workspaceVersion()
+    signal.throwIfAborted()
+    if (finish || !verification(namedChecks(), version)) {
+      if (finish !== undefined) return { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
+      return 'Continue with tools. Execute relevant runCheck checks on the current files, or call finishGoal and explain why verification is unavailable.'
+    }
+    const verdict = await verifier.verify()
+    signal.throwIfAborted()
+    if (version !== await workspaceVersion()) return { status: 'unverified', reason: 'Files changed during verification.' }
+    signal.throwIfAborted()
+    if (verdict.status === 'none') {
+      if (namedChecks().length !== get().checks.length) return { status: 'unverified', reason: 'Automatic checks are no longer available.' }
+      return { status: 'verified', reason: '' }
+    }
+    update({ checks: [...namedChecks(), { name: automatic, version, ok: verdict.status === 'passed', detail: verdict.detail.slice(0, 520) }] })
+    if (verdict.status === 'passed') return { status: 'verified', reason: '' }
+    const retry = verifier.retry(verdict, router.retries ?? 3)
+    return retry || { status: 'unverified', reason: verdict.detail }
+  }
+
   try {
     for (;;) {
       signal.throwIfAborted()
@@ -163,13 +190,11 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       signal.throwIfAborted()
       if (result.stopReason === 'max_tokens') throw new LimitReached('The model reached the available output limit.')
       const calls = result.blocks.filter((block): block is ToolBlock => block.type === 'tool_use')
-      if (!calls.length || finish !== undefined) {
-        const version = await workspaceVersion()
-        signal.throwIfAborted()
-        if (verification(get().checks, version)) return { status: 'verified', reason: finish ?? '' }
-        if (finish !== undefined) return { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
+      if (!calls.length) {
+        const outcome = await assess()
+        if (typeof outcome !== 'string') return outcome
         messages.push({ role: 'assistant', content: result.blocks, replay: result.replay })
-        messages.push({ role: 'user', content: 'Continue with tools. Execute relevant runCheck checks on the current files, or call finishGoal and explain why verification is unavailable.' })
+        messages.push({ role: 'user', content: outcome })
         continue
       }
       messages.push({ role: 'assistant', content: result.blocks, replay: result.replay })
@@ -188,10 +213,11 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
         }
       }
       if (finish !== undefined) {
-        const version = await workspaceVersion()
-        signal.throwIfAborted()
-        return !finish && verification(get().checks, version) ? { status: 'verified', reason: '' } :
-          { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
+        const outcome = await assess()
+        if (typeof outcome !== 'string') return outcome
+        finish = undefined
+        results[results.length - 1] = { ...results[results.length - 1], content: outcome, is_error: true }
+        for (const skipped of calls.slice(results.length)) results.push({ type: 'tool_result', tool_use_id: skipped.id, content: 'Skipped after finishGoal.', is_error: true })
       }
       messages.push({ role: 'user', content: results })
     }

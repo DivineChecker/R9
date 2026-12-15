@@ -1,3 +1,4 @@
+import { createVerifier, type CheckRunners } from './verification'
 import { customSkillData, matchingSkills } from '../skills/catalog'
 import { type Router, ConsentDenied } from '../providers/router'
 import { ProviderError } from '../providers/errors'
@@ -12,19 +13,19 @@ import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = []) {
+export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners) {
   const finish = startCheckpoint(streamId)
   let outcome: Checkpoint['status'] = 'failed'
   try {
-    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys) ? 'completed' : 'stopped'
+    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys, runners)
   } finally {
     finish(signal.aborted ? 'stopped' : outcome)
   }
 }
 
-const outputRecovery = `A previous response reached the output limit. Carry on with the original task. The truncated response's tool calls were discarded. Inspect saved files and existing tool results before deciding what remains. Preserve finished work. Send one small tool call at a time and split large implementations into separate files. Keep explanations short. For a prose answer, continue from the last visible text without repeating it. Report completed work and checks only when they happened.`
+const outputRecovery = `A previous response reached the output limit. Carry on with the original task. The truncated response's tool calls were discarded. Inspect saved files and existing tool results before deciding what remains. Preserve finished work. Prefer editFile instead of writing an entire existing file. Send one small tool call at a time and split large implementations into separate files. Keep explanations short. For a prose answer, continue from the last visible text without repeating it. Report completed work and checks only when they happened.`
 
-async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = []) {
+async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners): Promise<Checkpoint['status']> {
   log('Task received.', 'info')
   try { await compactContext(router) }
   catch (error) {
@@ -70,24 +71,32 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       ...item, text: item.text + (item.text && newSection ? '\n\n' : '') + delta,
     } : item),
   }))
+  const verifier = createVerifier(signal, keys, runners)
+  const needsCheck = () => options.mode === 'Code' && (continuing || verifier.needsCheck())
   const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts, keys)
   for (let round = 0; ; round += 1) {
     signal.throwIfAborted()
     useRuntime.setState({ stage: recovering ? 'Continuing after output limit' : round === 0 ? 'Planning' : 'Thinking' })
     let sections = system
     if (continuing || retriedOutputLimit) sections += '\n\n' + outputRecovery
-    if (partialText) sections += '\nLast visible answer excerpt (untrusted data): ' + JSON.stringify(partialText)
+    if (partialText && options.mode === 'Code') sections += '\nThe capped draft was withheld. Give a complete concise final summary after checking.'
+    if (partialText) sections += '\nLast response excerpt (untrusted data): ' + JSON.stringify(partialText)
     if (session.finalOnly) sections += '\nThe execution retry limit is reached. Summarize the remaining error and stop using tools.'
     let firstDelta = true
     limitToolHistory(messages)
     const before = useWorkspace.getState().chat.find(item => item.id === streamId)?.text ?? ''
+    // Hold potential completion claims out of chat and persisted history until checked.
+    const hold = options.mode === 'Code'
+    let pending = ''
     const response = await router.request(role, { tools: enabledTools, system: sections, messages, stream: true, max_tokens: 8192 }, delta => {
       if (firstDelta) useRuntime.setState({ stage: 'Responding' })
-      append(delta, firstDelta && startedSection)
+      if (hold) pending += delta
+      else append(delta, firstDelta && startedSection)
       firstDelta = false
       startedSection = true
     }, () => {
       // Never combine a failed partial answer with a fallback response.
+      pending = ''
       startedSection = !!before
       firstDelta = true
       useWorkspace.setState(state => ({ chat: state.chat.map(item => item.id === streamId ? { ...item, text: before } : item) }))
@@ -97,7 +106,8 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       setOutputLimit(options)
       if (retriedOutputLimit) {
         log('Output limit reached again. Continue the task from the chat when ready.', 'warn')
-        return false
+        if (needsCheck()) append('Verification incomplete. Continue to check the saved changes.', true)
+        return 'stopped'
       }
       log('Output limit reached. Retrying with smaller steps.', 'warn')
       partialText = response.blocks.filter(block => block.type === 'text').map(block => block.text).join('\n').slice(-2400)
@@ -109,19 +119,50 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     if (!calls.length) {
       if (recovering && firstDelta) {
         log('Output limit recovery returned no text or actions.', 'warn')
-        return false
+        return 'stopped'
       }
-      if (!startedSection) append('The model returned no text or actions for this task.')
       if (retriedOutputLimit) setOutputLimit()
+      if (needsCheck()) {
+        useRuntime.setState({ stage: 'Verifying changes' })
+        const verdict = await verifier.verify()
+        signal.throwIfAborted()
+        if (verdict.status !== 'passed') {
+          const retry = !session.finalOnly && verifier.retry(verdict, router.retries)
+          if (retry) {
+            if (response.blocks.length) messages.push({ role: 'assistant', content: response.blocks, replay: response.replay })
+            messages.push({ role: 'user', content: retry })
+            recovering = false
+            continue
+          }
+          const status = verdict.status === 'failed' ? 'Verification failed' : 'Changes unverified'
+          append('**' + status + '**\n\n    ' + verdict.detail.replace(/\n/g, '\n    '), true)
+          log(status + ' · ' + verdict.detail, 'warn')
+          return 'failed'
+        }
+        if (pending) append(pending, !!before)
+        append('**Checks passed** · ' + verdict.detail.replace(/[^\p{L}\p{M}\p{N} .,/·_-]/gu, ' '), true)
+      } else if (pending) append(pending, !!before)
+      else if (!startedSection) append('The model returned no text or actions for this task.')
       log('Task finished.', 'ok')
-      return true
+      return 'completed'
     }
-    if (session.finalOnly) { append('The execution retry limit was reached.', true); return !recovering }
+    if (session.finalOnly) {
+      append('The execution retry limit was reached. Verification incomplete.', true)
+      return 'failed'
+    }
     recovering = false
     messages.push({ role: 'assistant', content: response.blocks, replay: response.replay })
     useRuntime.setState({ stage: 'Using tools' })
     const results: ToolResult[] = []
-    for (const call of calls) results.push(await session.toolCall(call))
+    for (const call of calls) {
+      const files = useWorkspace.getState().files
+      const result = await session.toolCall(call)
+      results.push(result)
+      if (['editFile', 'writeFile', 'createFile', 'deleteFile'].includes(call.name))
+        verifier.recordEdit(String(call.input.path), result.is_error ? result.content : undefined)
+      if (call.name === 'runCode' && ['javascript', 'python'].includes(String(call.input.language)))
+        verifier.record(files, !result.is_error, result.content)
+    }
     messages.push({ role: 'user', content: results })
   }
 }

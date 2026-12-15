@@ -143,3 +143,23 @@ test('limits account for provider usage even when it exceeds the estimate', () =
   assert.throws(() => attempt.settle(true), /above the token limit/)
   assert.equal(usage.tokens, 600)
 })
+
+test('Autopilot rejects finishGoal after a passing model check if a discovered test fails, then rechecks the repair', async () => {
+  const testFile = call('writeFile', { path: 'main.test.js', content: 'test()' })
+  const seen = []
+  const run = scenario([
+    [plan(), edit('broken'), testFile, check(), finish()],
+    payload => {
+      assert.match(JSON.stringify(payload.messages.at(-1)), /expected a number/)
+      return [call('editFile', { path: 'main.js', oldText: 'broken', newText: '42' }), check(), finish()]
+    },
+  ], { execute: async (_, path, code, signal, options) => {
+    if (!path) return { ok: true, stdout: '', stderr: '' }
+    seen.push(options.tree.files['main.js'])
+    return { ok: seen.at(-1) === '42', stdout: '', stderr: 'expected a number' }
+  } })
+  assert.equal((await run.start()).status, 'verified')
+  assert.deepEqual(seen, ['broken', '42'])
+  assert.equal(run.current().checks.length, 2)
+  assert.equal(verification(run.current().checks, await workspaceVersion()), true)
+})

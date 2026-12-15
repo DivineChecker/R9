@@ -32,6 +32,8 @@ export const tools = [
     path: string, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: 22000 },
   }, ['path']) },
   { name: 'listFiles', description: 'List workspace files and directories.', input_schema: fields({}) },
+  { name: 'editFile', description: 'Prefer for existing text files. Replace one exact unique nonempty oldText with literal newText. Include enough context to match once. Each fragment is limited to 16,000 characters.',
+    input_schema: fields({ path: string, oldText: string, newText: string }, ['path', 'oldText', 'newText']) },
   { name: 'writeFile', description: 'Write the full contents of a workspace file, creating it if needed.', input_schema: fields({ path: string, content: string }, ['path', 'content']) },
   { name: 'createFile', description: 'Create an empty file. Existing files are preserved.', input_schema: pathField },
   { name: 'deleteFile', description: 'Request user approval to remove a workspace file.', input_schema: pathField },
@@ -51,6 +53,20 @@ export const textParam = (input: Record<string, unknown>, key: string, max: numb
   const value = input[key]
   if (typeof value !== 'string' || value.length > max) throw new Error(`Invalid or missing ${key}.`)
   return value
+}
+
+export function editedContent(files: Record<string, string>, path: string, input: ToolBlock['input']) {
+  if (!own(files, path) || binary(files[path])) throw new Error('Choose an existing text file.')
+  const source = files[path]
+  const before = textParam(input, 'oldText', 16_000)
+  const after = textParam(input, 'newText', 16_000)
+  const at = source.indexOf(before)
+  if (!before || at < 0 || source.indexOf(before, at + 1) >= 0)
+    throw new Error('Read the current file and provide oldText matching exactly once.')
+  if (after.includes('\0') || before === after) throw new Error('Provide a different plain text replacement.')
+  const result = source.slice(0, at) + after + source.slice(at + before.length)
+  if (result.length > MAX_FILE_CHARS) throw new Error('The edited file exceeds the size limit.')
+  return result
 }
 
 export function toolsForMode(mode: AgentMode) {
@@ -157,14 +173,19 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
           const content = files[path].slice(offset, offset + length)
           return result(`${path} · characters ${offset}–${offset + content.length} of ${files[path].length}\n\n${content}`)
         }
+        case 'editFile':
         case 'writeFile':
         case 'createFile': {
           const path = cleanPath(input.path)
           const createOnly = block.name === 'createFile'
-          const content = createOnly ? '' : textParam(input, 'content', MAX_FILE_CHARS)
+          const saved = useWorkspace.getState().files
+          const content = block.name === 'editFile' ? editedContent(saved, path, input) :
+            createOnly ? '' : textParam(input, 'content', MAX_FILE_CHARS)
           if (createOnly && own(useWorkspace.getState().files, path)) throw new Error('That path already exists.')
           const replaceDraft = await reviewChange(path, content)
           signal.throwIfAborted()
+          if (block.name === 'editFile' && useWorkspace.getState().files[path] !== saved[path])
+            throw new Error('The file changed. Read it again before editing.')
           putFile(path, content, createOnly)
           if (replaceDraft) reloadFile(path)
           log(`Saved ${path}`, 'ok')

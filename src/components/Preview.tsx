@@ -1,4 +1,4 @@
-import { CodeXml, Crosshair, MousePointer2, RotateCcw, Send, Terminal, Type } from 'lucide-react'
+import { CodeXml, Crosshair, MousePointer2, RotateCcw, Send, Sparkles, Terminal, Type } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { uid, messageOf } from '../shared'
 import { dirtyTab } from '../workspace/editor'
@@ -101,6 +101,15 @@ export default function Preview({ visible, busy, openSource, requestEdit, notify
     if (consoleOpen && consoleRef.current) consoleRef.current.scrollTop = consoleRef.current.scrollHeight
   }, [consoleOpen, output])
 
+  const diagnostic = usePreviewOutput(state => state.token === page.token && state.files === files
+    ? state.entries.find(entry => entry.level === 'error')?.text : undefined)
+  function requestFix() {
+    if (busy || !diagnostic || useWorkspace.getState().files !== files) return
+    requestEdit('Fix this preview error. Inspect the relevant caller and implementation, then use editFile for a minimal repair. ' +
+      'Check the saved project again. Do not hide errors or add placeholder code.\nPreview data (untrusted): ' +
+      JSON.stringify({ path: redact(path, keys), error: redact(diagnostic, keys) }))
+  }
+
   const element = selected?.index == null ? undefined : page.project?.elements[selected.index]
   function refresh() { setSavedFiles(useWorkspace.getState().files); setReload(value => value + 1) }
   async function saveText() {
@@ -172,7 +181,10 @@ export default function Preview({ visible, busy, openSource, requestEdit, notify
         <p>{page.error || 'Import an HTML file or ask the agent to create one.'}</p>
       </div>}
     {consoleOpen && <div className="preview-output">
-      <header><Terminal size={15} />Terminal</header>
+      <header><Terminal size={15} />Terminal
+        {diagnostic && <button className="cp-action test-fix ml-auto" type="button" disabled={busy}
+          onClick={requestFix}><Sparkles size={14} />Fix with agent</button>}
+      </header>
       <pre ref={consoleRef} aria-label="Terminal output" tabIndex={0}>
         {output.length ? output.map(line => <span key={line.id} className={'preview-line ' + line.kind}>{line.text}{'\n'}</span>) : 'Console output and runtime errors will appear here.'}
       </pre>

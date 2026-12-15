@@ -24,6 +24,10 @@ const prompt = { id: 'goal', role: 'user', text: 'Build and check the game' }
 const reply = { id: 'answer', role: 'assistant', text: '' }
 const textBlock = text => ({ type: 'text', text })
 const write = (id, path) => ({ type: 'tool_use', id, name: 'writeFile', input: { path, content: 'saved' } })
+const browserChecks = { preview: async (path, files) => {
+  assert.equal(path, 'index.html')
+  assert.ok(files[path])
+} }
 const deny = async () => { throw new Error('Unexpected approval') }
 
 function routerFor(replies, planner = false) {
@@ -52,11 +56,11 @@ test('retries a capped response with smaller steps and leaves its tool calls une
     },
     { stopReason: 'stop', blocks: [textBlock('Game files saved.')] },
   ]
-  await runAgent(options, routerFor(replies), prompt.text, new AbortController().signal, deny, reply.id)
+  await runAgent(options, routerFor(replies), prompt.text, new AbortController().signal, deny, reply.id, undefined, undefined, false, [], browserChecks)
   assert.equal(replies.length, 0)
   const state = useWorkspace.getState()
   assert.deepEqual(Object.keys(state.files).sort(), ['game.js', 'index.html'])
-  assert.equal(state.chat.at(-1).text, 'I started the game.\n\nGame files saved.')
+  assert.equal(state.chat.at(-1).text, 'Game files saved.\n\n**Checks passed** · Preview startup · index.html')
   assert.equal(continuationOptions(state.chat.at(-1), options), undefined)
   assert.equal(useCheckpoints.getState().tasks[0].status, 'completed')
 })
@@ -66,7 +70,7 @@ test('two caps stop the task, persist its continuation, and resume with history 
   useWorkspace.setState({ files: { 'index.html': 'existing' }, chat: [prompt, reply], memory: '', summarized: 0 })
   const cap = { stopReason: 'max_tokens', blocks: [] }
   const replies = [cap, cap]
-  await runAgent(options, routerFor(replies), prompt.text, new AbortController().signal, deny, reply.id)
+  await runAgent(options, routerFor(replies), prompt.text, new AbortController().signal, deny, reply.id, undefined, undefined, false, [], browserChecks)
   assert.equal(replies.length, 0)
   assert.equal(useCheckpoints.getState().tasks[0].status, 'stopped')
   assert.equal(await flushWorkspace(), true)
@@ -84,7 +88,7 @@ test('two caps stop the task, persist its continuation, and resume with history 
     assert.deepEqual(payload.messages.map(message => message.content), [prompt.text + '\n\n' + CONTINUE_PROMPT])
     return { stopReason: 'stop', blocks: [textBlock('Reviewed the existing file.')] }
   }], true)
-  await runAgent(options, resumed, next.text, new AbortController().signal, deny, nextReply.id, undefined, undefined, true)
+  await runAgent(options, resumed, next.text, new AbortController().signal, deny, nextReply.id, undefined, undefined, true, [], browserChecks)
   assert.equal(useWorkspace.getState().chat[0].id, prompt.id)
   assert.deepEqual(useWorkspace.getState().threads, saved.threads)
 })
@@ -95,4 +99,84 @@ test('older capped replies can continue and user messages never act as a stop ma
   assert.deepEqual(continuationOptions(capped, { mode: 'Autopilot', detail: 'Standard' }), options)
   assert.equal(continuationOptions({ ...capped, role: 'user' }, options), undefined)
   assert.equal(continuationOptions({ ...capped, text: 'A finished answer.' }, options), undefined)
+})
+
+const act = (...blocks) => ({ stopReason: 'tool_calls', blocks })
+const say = text => ({ stopReason: 'stop', blocks: [textBlock(text)] })
+const patch = (path, oldText, newText) => ({ type: 'tool_use', id: 'patch', name: 'editFile', input: { path, oldText, newText } })
+
+async function verifyRun(files, replies, runners, retries = 3) {
+  activateCheckpoints('verification')
+  useWorkspace.setState({ files, folders: [], chat: [prompt, reply], memory: '', summarized: 0 })
+  await runAgent(options, { ...routerFor(replies), retries }, prompt.text, new AbortController().signal, deny, reply.id,
+    undefined, undefined, false, ['secret-for-test'], runners)
+  assert.equal(replies.length, 0)
+  return useWorkspace.getState().chat.at(-1).text
+}
+
+test('a premature success never reaches chat, repair uses a literal patch, then checks run on saved files', async () => {
+  const path = 'src/fighter.js'
+  const prefix = '/*' + 'a'.repeat(50000) + '*/\n'
+  const code = 'function applyPose() { return "$&" }'
+  const files = { 'index.html': '<script type="module" src="./main.js"></script>', 'main.js': 'import {applyPose} from "./src/fighter.js"', [path]: prefix + code }
+  const seen = []
+  const answer = await verifyRun(files, [
+    act(write('style', 'style.css')), say('The game is perfect.'),
+    (_, payload) => {
+      assert.doesNotMatch(useWorkspace.getState().chat.at(-1).text, /perfect/)
+      assert.match(payload.messages.at(-1).content, /applyPose/)
+      assert.doesNotMatch(payload.messages.at(-1).content, /secret-for-test/)
+      return act(patch(path, code, 'export ' + code))
+    }, say('Added the export.'),
+  ], { preview: async (entry, saved) => {
+    seen.push(entry)
+    if (!saved[path].includes('export function')) throw new Error("Missing export 'applyPose' secret-for-test")
+  } })
+  assert.equal(useWorkspace.getState().files[path], prefix + 'export ' + code)
+  assert.deepEqual(seen, ['index.html', 'index.html'])
+  assert.match(answer, /Added the export.*\n\n\*\*Checks passed/)
+  assert.doesNotMatch(answer, /perfect/)
+})
+
+test('repeated failing tests stop success, no checks or a changed snapshot cannot pass', async () => {
+  let runs = 0
+  const answer = await verifyRun({ 'unit.test.js': 'throw Error()' },
+    [act(write('one', 'main.js')), say('All good'), say('All good')], { sandbox: async (_, path, code, signal, opts) => {
+      assert.equal(path, 'unit.test.js')
+      assert.equal(opts.isolated, true)
+      assert.equal(opts.test, 'agent')
+      runs++
+      return { ok: false, stderr: 'Expected 42', stdout: '' }
+    } })
+  assert.equal(runs, 2)
+  assert.match(answer, /Verification failed.*\n\n.*Expected 42/)
+  assert.doesNotMatch(answer, /All good/)
+  assert.equal(useCheckpoints.getState().tasks[0].status, 'failed')
+  const unknown = await verifyRun({}, [act(write('one', 'main.js')), say('All good')], {}, 0)
+  assert.match(unknown, /unverified/)
+  const stale = await verifyRun({}, [act(write('one', 'index.html')), say('All good')], {
+    preview: async () => { useWorkspace.setState({ files: { 'index.html': 'other' } }) },
+  })
+  assert.match(stale, /changed during verification/)
+})
+
+test('an ambiguous or denied edit cannot be reported as a completed repair', async () => {
+  const source = { 'main.js': 'let x = x' }
+  const answer = await verifyRun(source, [act(patch('main.js', 'x', 'y')), say('I repaired it.')], {})
+  assert.match(answer, /edit was not applied/)
+  assert.doesNotMatch(answer, /I repaired it/)
+  assert.deepEqual(useWorkspace.getState().files, source)
+  const { openFile, editFile, useEditor } = await import('../src/store/editor.ts')
+  openFile('main.js')
+  editFile('main.js', 'my draft')
+  const { createToolSession, toolsForMode } = await import('../src/agent/tools.ts')
+  const edit = patch('main.js', 'let x', 'let y')
+  for (const mode of ['Ask', 'Plan', 'Code']) {
+    let count = 0
+    const tools = createToolSession(toolsForMode(mode), new AbortController().signal, async () => { count++; return false }, 3)
+    assert.ok((await tools.toolCall(edit)).is_error)
+    assert.equal(count, mode === 'Code' ? 1 : 0)
+  }
+  assert.equal(useEditor.getState().tabs.find(tab => tab.path === 'main.js').text, 'my draft')
+  assert.deepEqual(useWorkspace.getState().files, source)
 })

@@ -7,7 +7,7 @@ import { messageOf, own } from '../../shared'
 import { binary } from '../../workspace/content'
 import { draftTree, MAX_FILE_CHARS, writeFile, type FileTree } from '../../workspace/writes'
 import { limitToolHistory } from '../context'
-import { fields, textParam, tools } from '../tools'
+import { editedContent, fields, textParam, tools } from '../tools'
 import type { ApiMessage, Approve, ToolBlock, ToolResult } from '../types'
 import { type AgentRole, type AgentReport } from './types'
 import { stagedChanges } from './workspace'
@@ -18,7 +18,7 @@ const reportTool = { name: 'reportResult', description: 'Return a short report a
 const stepTool = { name: 'setCurrentStep', description: 'Show a short current step in the agent panel.',
   input_schema: fields({ step: string }, ['step']) }
 const roles: Record<AgentRole, string[]> = {
-  explorer: [], reviewer: [], tester: ['runCode'], coder: ['writeFile', 'createFile', 'deleteFile', 'runCode'],
+  explorer: [], reviewer: [], tester: ['runCode'], coder: ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode'],
 }
 
 export async function runSubagent({ role, task, paths, workspace, label, router, signal, approve, allowDelete, step, clean, runSandbox = execute }: {
@@ -71,7 +71,9 @@ export async function runSubagent({ role, task, paths, workspace, label, router,
       return 'File deletion staged.'
     }
     const create = name === 'createFile'
-    writeFile(draft, path, create ? '' : textParam(input, 'content', MAX_FILE_CHARS), create)
+    const content = name === 'editFile' ? editedContent(draft.files, path, input) :
+      create ? '' : textParam(input, 'content', MAX_FILE_CHARS)
+    writeFile(draft, path, content, create)
     return 'File change staged.'
   }
 

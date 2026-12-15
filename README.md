@@ -42,6 +42,14 @@ For local development, the app also supports `VITE_ANTHROPIC_API_KEY` in `.env.l
 
 Provider presets and the optional relay remain under `server/`. Keep `workerProgram` self-contained because the runner serializes it into a fresh worker. To check a source change, run `npm run check` followed by `npm run build`.
 
+## Completion checks
+
+After edits in Code mode, Studio holds the final answer while it checks the saved files. Autopilot also runs these checks before accepting its named goal checks. The isolated preview loads the selected HTML page, the default entry and changed pages, with a limit of three distinct pages. Startup checks listen for errors through 1.2 seconds after load. They cannot confirm layout, animations or later interactions. Use **Preview → Terminal → Fix with agent** to draft a repair request for an error you encounter.
+
+Studio runs up to eight discovered JavaScript and Python test files in the offline sandbox. If there are more targets, the result is unverified. For standalone scripts in Code mode, a successful sandbox run on the latest saved files can supply execution evidence. Ask and Plan stay read-only.
+
+Failures go back to the model as diagnostic data within the execution retry and task budgets. Identical consecutive failures stop the repair loop. When checks cannot pass, Studio withholds the success reply and keeps the saved work available for review. Agents can use `editFile` for a unique literal replacement without rewriting a large file.
+
 ## Autopilot
 
 Select **Autopilot** beside Code, Ask and Plan, describe a goal and send it. The agent updates the task list as it plans, edits and runs checks. Only goal checks that actually pass against the current workspace can verify the run. A failed check stays open until it passes on rerun. If the same failure repeats, the agent is asked to change approach. The third occurrence ends the run.
