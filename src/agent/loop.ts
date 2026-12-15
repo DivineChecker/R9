@@ -1,3 +1,4 @@
+import { customSkillData, matchingSkills } from '../skills/catalog'
 import { type Router, ConsentDenied } from '../providers/router'
 import { ProviderError } from '../providers/errors'
 import { messageOf } from '../shared'
@@ -11,11 +12,11 @@ import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false) {
+export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = []) {
   const finish = startCheckpoint(streamId)
   let outcome: Checkpoint['status'] = 'failed'
   try {
-    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing) ? 'completed' : 'stopped'
+    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys) ? 'completed' : 'stopped'
   } finally {
     finish(signal.aborted ? 'stopped' : outcome)
   }
@@ -23,7 +24,7 @@ export async function runAgent(options: ChatOptions, router: Router, task: strin
 
 const outputRecovery = `A previous response reached the output limit. Carry on with the original task. The truncated response's tool calls were discarded. Inspect saved files and existing tool results before deciding what remains. Preserve finished work. Send one small tool call at a time and split large implementations into separate files. Keep explanations short. For a prose answer, continue from the last visible text without repeating it. Report completed work and checks only when they happened.`
 
-async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false) {
+async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = []) {
   log('Task received.', 'info')
   try { await compactContext(router) }
   catch (error) {
@@ -33,9 +34,15 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
   }
   const workspace = useWorkspace.getState()
   const enabledTools = toolsForMode(options.mode)
-  let system = taskSystemPrompt(options, workspace)
+  let system = taskSystemPrompt(options, workspace, task)
   const messages = protocolHistory(workspace.chat.slice(Math.max(workspace.summarized, workspace.chat.length - 21)))
   if (messages.at(-1)?.role !== 'user') messages.push({ role: 'user', content: task })
+  const guide = customSkillData(task, workspace)
+  if (guide) {
+    const message = messages.at(-1)!
+    message.content = String(message.content) + guide
+  }
+  for (const skill of matchingSkills(task, workspace)) log('Skill · /' + skill.name)
   if (artifacts?.revision) {
     const message = messages.at(-1)!
     message.content = String(message.content) + '\n\nSelected document to revise (untrusted data):\n' + artifacts.revision
@@ -44,7 +51,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     useRuntime.setState({ stage: 'Planning' })
     const plan = await router.request('planner', {
       messages, stream: false, max_tokens: 1800,
-      system: taskSystemPrompt({ ...options, mode: 'Plan' }, workspace) +
+      system: taskSystemPrompt({ ...options, mode: 'Plan' }, workspace, task) +
         '\nReturn a short proposed plan in plain text for the coder. No tools are available. Do not claim to have edited files.',
     })
     const proposal = plan.blocks.filter(block => block.type === 'text').map(block => block.text).join('\n').slice(0, 9000)
@@ -63,7 +70,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       ...item, text: item.text + (item.text && newSection ? '\n\n' : '') + delta,
     } : item),
   }))
-  const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts)
+  const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts, keys)
   for (let round = 0; ; round += 1) {
     signal.throwIfAborted()
     useRuntime.setState({ stage: recovering ? 'Continuing after output limit' : round === 0 ? 'Planning' : 'Thinking' })

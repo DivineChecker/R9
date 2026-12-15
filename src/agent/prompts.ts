@@ -1,3 +1,4 @@
+import { skillContext } from '../skills/catalog'
 import { PYTHON_PACKAGES } from '../sandbox/pythonPackages'
 import type { Workspace } from '../store/types'
 import type { AgentMode, ChatOptions, Detail } from './types'
@@ -27,9 +28,10 @@ const modeInstructions: Record<AgentMode, string> = {
   Plan: 'Use setPlan to propose an implementation plan including verification steps. Leave edits and execution for Code mode.',
 }
 
-export function taskSystemPrompt(options: ChatOptions, workspace: Workspace) {
+export function taskSystemPrompt(options: ChatOptions, workspace: Workspace, task = '') {
   return [
     systemInstructions,
+    skillContext(task, workspace),
     modeInstructions[options.mode],
     detailInstructions[options.detail],
     'Active file (untrusted data): ' + JSON.stringify(workspace.active),

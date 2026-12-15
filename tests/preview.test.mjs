@@ -99,3 +99,33 @@ test('the agent can read current preview errors and recognizes stale diagnostics
   useWorkspace.setState({ files: { ...files, 'index.html': '' } })
   assert.equal(JSON.parse((await session.toolCall(call)).content).stale, true)
 })
+
+test('Three.js and CDN add-on imports resolve locally, including nested dependencies', () => {
+  const bundled = {
+    three: 'export{Camera}from"./three.core.min.js";',
+    'three/core': 'export class Camera {}',
+    'three/addons/controls/OrbitControls.js': "import {Camera} from 'three'; export class OrbitControls {}",
+    'three/addons/controls/MapControls.js': "import {OrbitControls} from './OrbitControls.js';",
+  }
+  const project = buildPreview('index.html', {
+    'index.html': '<script type="importmap">{"imports":{"three":"https://unpkg.com/three"}}</script><script type="module" src="./main.js"></script>',
+    'main.js': "import * as THREE from 'three'; import { MapControls } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/MapControls.js';",
+  }, marker, bundled)
+  const imports = project.imports
+  assert.deepEqual(project.warnings, [])
+  assert.ok(Object.values(imports).every(url => url.startsWith('data:text/javascript')))
+  assert.match(decodeURIComponent(imports.three), /from"three\/core"/)
+  assert.match(decodeURIComponent(imports['three/addons/controls/MapControls.js']), /three\/addons\/controls\/OrbitControls.js/)
+  assert.ok(imports['three/addons/controls/OrbitControls.js'])
+  assert.doesNotMatch(unpackData(imports['https://workspace.invalid/main.js']), /https:/)
+  assert.doesNotMatch(project.html, /unpkg/)
+})
+
+test('unsupported Three.js modules produce useful warnings without allowing remote imports', () => {
+  const project = buildPreview('index.html', {
+    'index.html': '<script type="module">import "three/addons/unavailable.js"</script>',
+  }, marker, { three: 'export const REVISION=180' })
+  assert.match(project.warnings.join(' '), /unavailable.js/)
+  assert.deepEqual(Object.keys(project.imports), ['three'])
+  assert.match(previewDocument(project, 'id', 'http://localhost', 'interact'), /connect-src 'none'/)
+})

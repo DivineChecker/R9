@@ -122,7 +122,17 @@ Select **Workspace → Editor** or open a text file under **Files**. Select more
 
 To try a conflict, edit src/main.py, leave it unsaved and switch to Chat. In Code mode, ask the agent to change src/main.py using writeFile. Select **Keep my edits**, return to the editor and save.
 
+## Project skills
+
+Open **Skills** from the sidebar or the composer’s **+** menu. Review a guide and choose **Use in chat**, or start a message with its command. For example, try `/web-design Design a mobile-first bakery homepage`, `/app-builder Build a habit tracker` or `/daily-plan Organize my week`. Explicit commands take priority over the optional automatic matching of up to three built-in guides.
+
+Use **New skill** to write a reusable guide. Models with tool calling can use `listSkills`, `useSkill` and `createSkill`. Try `/skill-builder Create a weekly review skill that groups completed work, blockers and next steps`. Review the text before saving. Each project stores up to 40 custom skills in IndexedDB. Approved models may receive these guides. Skills contain plain text and grant no additional permissions.
+
+The built-in guides were written for Rev9 with inspiration from [UI/UX Skills](https://github.com/drkvenom786/ui-ux-skills), [Vercel Agent Skills](https://github.com/vercel-labs/agent-skills), [Anthropic Skills](https://github.com/anthropics/skills) and [Superpowers](https://github.com/obra/superpowers).
+
 ## Web preview
+
+Preview bundles Three.js 0.180.0 for offline ES modules. Use `import * as THREE from 'three'` and `import { OrbitControls } from 'three/addons/controls/OrbitControls.js'` in a module script. The supported add-ons are listed in `src/preview/threeSources.ts`. Common jsDelivr, unpkg and esm.sh module imports resolve to the bundled version. Remote assets are blocked. WebGL rendering requires WebGL2 in the browser.
 
 Open **Workspace → Preview** to render a saved HTML entry. The preview resolves linked workspace stylesheets, scripts, relative JavaScript module imports and common local image and font assets. It runs directly in the browser. Framework build steps, bare package imports and external resources are outside the preview's scope.
 

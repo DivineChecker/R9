@@ -1,5 +1,6 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript'
 import { htmlLanguage } from '@codemirror/lang-html'
+import { threeImports, type ThreeSources } from './three'
 import type { FilesMap } from '../store/types'
 import { binary, unpack } from '../workspace/content'
 import { cleanPath } from '../workspace/paths'
@@ -44,7 +45,7 @@ function asData(type: string, content: string | Uint8Array) {
   return 'data:' + type + ';base64,' + encoded
 }
 
-export function buildPreview(entry: string, files: FilesMap, marker: string): PreviewProject {
+export function buildPreview(entry: string, files: FilesMap, marker: string, bundled: ThreeSources = {}): PreviewProject {
   const source = files[entry]
   if (!Object.hasOwn(files, entry) || !/\.html?$/i.test(entry) || binary(source)) throw new Error('Choose a workspace HTML file.')
   let size = new TextEncoder().encode(source).length
@@ -57,6 +58,7 @@ export function buildPreview(entry: string, files: FilesMap, marker: string): Pr
   const queuedModules = new Set<string>()
   const moduleURL = (path: string) => projectOrigin + '/' + path.split('/').map(encodeURIComponent).join('/')
   const warn = (message: string) => { if (warnings.length < 25 && !warnings.includes(message)) warnings.push(message) }
+  const resolveThree = threeImports(bundled, imports, warn)
   const add = (from: number, to: number, value: string) => patches.push({ from, to, value })
   function asset(from: string, ref: string, type: string, transform?: (text: string, path: string) => string): string | null {
     const filename = localAsset(from, ref)
@@ -93,6 +95,11 @@ export function buildPreview(entry: string, files: FilesMap, marker: string): Pr
         const name = node.node.getChild('String')
         if (!name) return
         const specifier = code.slice(name.from + 1, name.to - 1)
+        const dependency = resolveThree(specifier)
+        if (dependency) {
+          if (specifier !== dependency) rewritten.push({ from: name.from, to: name.to, value: JSON.stringify(dependency) })
+          return
+        }
         if (!/^(\.\.?\/|\/(?!\/))/.test(specifier)) return
         const path = localAsset(from, specifier)
         if (!path || !/\.m?js$/i.test(path) || !Object.hasOwn(files, path) || binary(files[path])) return
@@ -154,7 +161,12 @@ export function buildPreview(entry: string, files: FilesMap, marker: string): Pr
       const ref = tag === 'link' ? attrs.get('href') : tag === 'script' ? attrs.get('src') : null
       if (tag === 'script' && attrs.get('type')?.value.toLowerCase() === 'importmap') {
         add(node.from, node.to, '')
-        warn('The preview uses a workspace-only module map.')
+        const map = source.slice(open.to, element.getChild('CloseTag')?.from ?? node.to)
+        try {
+          const names = Object.keys(JSON.parse(map)?.imports ?? {})
+          if (names.some(name => !['three', 'three/addons/', 'three/examples/jsm/'].includes(name)))
+            warn('Custom import maps are disabled. Preview supports local modules and bundled Three.js.')
+        } catch { warn('Skipped invalid import map.') }
         return false
       }
       if (ref) {

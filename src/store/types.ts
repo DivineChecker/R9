@@ -1,3 +1,4 @@
+import type { Skill } from '../skills/catalog'
 import type { GitHubSource } from '../github/repository'
 
 import type { UsageLedger } from '../usage/ledger'
@@ -15,6 +16,8 @@ export type TermItem = { id: string; text: string; kind: 'command' | 'stdout' | 
 
 export type Workspace = {
   files: FilesMap; folders: string[]; active: string
+  skills?: Skill[]
+  autoSkills?: boolean
   usage?: UsageLedger
   titles?: Record<string, string>
   github?: GitHubSource

@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowUp,
   Bot,
+  BookOpen,
   Bug,
   Check,
   ChevronDown,
@@ -42,6 +43,7 @@ import { openFile, useEditor } from '../store/editor'
 import { dirtyTab } from '../workspace/editor'
 import { binary } from '../workspace/content'
 import { useDownloads } from './Downloads'
+import { Skills } from './Skills'
 import { ImportWorkspace } from './ImportWorkspace'
 import { ProjectUsage } from './Usage'
 import { Projects } from './Projects'
@@ -116,7 +118,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [chatsOpen, setChatsOpen] = useState(true)
   const [search, setSearch] = useState<string | null>(null)
-  const [popup, setPopup] = useState<'add' | 'files' | 'mode' | 'activity' | 'preferences' | null>(null)
+  const [popup, setPopup] = useState<'add' | 'files' | 'mode' | 'activity' | 'skills' | 'preferences' | null>(null)
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
@@ -279,6 +281,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
             <Plus size={21} />
           </button>
           {popup === 'add' && <div id="composer-add-menu" className="workspace-menu">
+            <button type="button" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={16} />Skills</button>
             <button type="button" onClick={() => { setFileFilter(''); setSelected([]); setPopup('files') }}><Paperclip size={16} />Attach workspace files</button>
             <button type="button" disabled={Boolean(job)} onClick={() => { setPopup(null); setImportOpen('files') }}><Upload size={16} />Import files, folders or ZIP</button>
           </div>}
@@ -309,6 +312,7 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
       <IconButton title="New chat" onClick={() => chooseChat()} disabled={Boolean(job)}><SquarePen size={20} /></IconButton>
       <IconButton title="Chats" className={workspaceOpen ? '' : 'rail-selected'} onClick={() => { showChat(); setSidebar(true); setChatsOpen(true); setSearch(null) }}><MessagesSquare size={21} /></IconButton>
       <IconButton title="Project files" onClick={() => { setSidebar(true); setProjectsOpen(true) }}><FolderCode size={21} /></IconButton>
+      <IconButton title="Skills" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={20} /></IconButton>
       <IconButton title="Agent activity" onClick={() => setPopup('activity')}><Activity size={20} /></IconButton>
       <div className="rail-spacer" />
       <IconButton title="Connection settings" onClick={showSettings}><Settings size={20} /></IconButton>
@@ -432,6 +436,13 @@ export function ChatHome({ options, setOptions, selector, draft, setDraft, send,
         <button type="button" className="primary-button danger-button" disabled={Boolean(job)} onClick={confirmDelete}>Delete chat</button>
       </div>
     </Modal>}
+    {popup === 'skills' && <Skills keys={previewKeys} close={() => setPopup(null)} insert={name => {
+      const next = '/' + name + ' ' + draft.replace(/^\/[a-z][a-z0-9-]*\s+/, '')
+      if (next.length > MAX_CHAT_PROMPT) { notify('Shorten the draft to add a skill.'); return }
+      setDraft(next)
+      setPopup(null)
+      showChat()
+    }} />}
     {popup === 'files' && <Modal title="Workspace files" close={() => setPopup(null)}>
       <label className="form-label">Find files<input type="search" value={fileFilter} placeholder="Search by name or path" onChange={event => setFileFilter(event.target.value)} /></label>
       <div className="search-results">{availableFiles.map(path => <div className="listing-row" key={path}>

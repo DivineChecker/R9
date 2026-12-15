@@ -44,7 +44,7 @@ test('validates shapes, row sizes, supported images, finite values and credentia
   assert.throws(() => validateArtifact('slides', { title: 'Deck', slides: [{
     title: 'Data', blocks: [{ ...chart, series: [{ name: 'Score', values: [1, Infinity] }] }],
   }] }, opts), /finite/)
-  assert.deepEqual(toolsForMode('Ask').filter(tool => tool.name.startsWith('create')).map(tool => tool.name), ['createPdf', 'createSlides'])
+  assert.deepEqual(toolsForMode('Ask').filter(tool => tool.name.startsWith('create')).map(tool => tool.name), ['createSkill', 'createPdf', 'createSlides'])
   assert.ok(!toolsForMode('Plan').some(tool => tool.name === 'createPdf'))
 })
 

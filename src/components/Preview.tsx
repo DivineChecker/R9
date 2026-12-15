@@ -10,6 +10,7 @@ import { useRuntime, useWorkspace } from '../store/state'
 import { flushWorkspace } from '../store/workspaceStorage'
 import { beginPreview, previewLog, usePreviewOutput } from '../store/preview'
 import { buildPreview, htmlEntries, replacePreviewText } from '../preview/project'
+import { threeSources } from '../preview/threeSources'
 import { frameEvent, previewDocument, type PreviewMode, type Selection } from '../preview/frame'
 import { IconButton } from './common'
 
@@ -50,7 +51,7 @@ export default function Preview({ visible, busy, openSource, requestEdit, notify
     if (!path) return { project: null, error: '', token: '' }
     const token = uid()
     try {
-      return { token, project: buildPreview(path, savedFiles, 'data-rev9-' + token.replaceAll('-', '')), error: '' }
+      return { token, project: buildPreview(path, savedFiles, 'data-rev9-' + token.replaceAll('-', ''), threeSources), error: '' }
     } catch (error) { return { project: null, error: messageOf(error), token } }
   }, [path, savedFiles, reload])
 

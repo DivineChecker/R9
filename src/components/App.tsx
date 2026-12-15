@@ -303,7 +303,7 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation)
+        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation, keys)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
