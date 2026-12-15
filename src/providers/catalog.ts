@@ -1,6 +1,7 @@
 import { getSaved, modelStorageKey } from '../store/storage'
 import { containsKey } from './connection'
 import { catalogPrice } from '../usage/pricing'
+import { catalogLimits } from './limits'
 import { apiRequest } from './request'
 import type { Connection, ModelInfo, ModelPrefs } from './types'
 
@@ -23,7 +24,7 @@ export async function discoverModels(config: Connection, signal: AbortSignal) {
       const label = item?.display_name ?? item?.displayName ?? item?.name
       const name = typeof label === 'string' && label !== id && !containsKey(label, config.key) ? label : undefined
       const price = catalogPrice(item?.pricing)
-      models.set(id, { id, name, ...(price ? { price } : {}) })
+      models.set(id, { id, name, ...catalogLimits(item), ...(price ? { price } : {}) })
     }
     route = ''
     const cursor = body.nextPageToken || body.next_cursor || (body.has_more && (body.last_id || entries.at(-1)?.id))

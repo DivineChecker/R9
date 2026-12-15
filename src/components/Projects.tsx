@@ -100,7 +100,7 @@ export function Projects({ busy, close, importProject, importGitHub, notify }: {
             <IconButton title={'Delete ' + project.name} disabled={blocked} onClick={() => edit({ kind: 'delete', project })}><Trash2 size={16} /></IconButton>
           </div>)}
         </div>
-        <div className="modal-actions">
+        <div className="project-commands">
           <button type="button" className="secondary-button" disabled={blocked} onClick={importProject}><Upload size={16} />Import project</button>
           <button type="button" className="secondary-button" disabled={blocked} onClick={importGitHub}><Github size={16} />Import from GitHub</button>
           <button type="button" className="primary-button" disabled={blocked} onClick={() => edit({ kind: 'create', name: '' })}><Plus size={16} />New project</button>

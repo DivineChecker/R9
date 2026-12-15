@@ -1,4 +1,5 @@
 import { useWorkspace } from '../store/state'
+import { modelLimits } from '../providers/limits'
 import { adapterFor } from '../providers/messages'
 import type { Payload } from '../providers/adapters/shared'
 import type { Profile } from '../providers/types'
@@ -11,7 +12,7 @@ export const limitFields = {
   seconds: { title: 'Time in seconds', min: 5, max: 3600 },
 }
 export type Limits = Record<keyof typeof limitFields, number>
-export const defaultLimits: Limits = { rounds: 18, tokens: 200_000, seconds: 600 }
+export const defaultLimits: Limits = { rounds: 18, tokens: 2_000_000, seconds: 600 }
 export type Usage = { rounds: number; tokens: number; estimatedTokens: number; cost?: number; unpriced?: number }
 export const emptyUsage: Usage = { rounds: 0, tokens: 0, estimatedTokens: 0 }
 
@@ -32,9 +33,47 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
   return (config, payload, agent) => {
     const usage = get()
     if (usage.rounds >= limits.rounds) throw new LimitReached('Model round limit reached.')
-    const bytes = new TextEncoder().encode(JSON.stringify(adapterFor(config).body(config, payload))).length
-    const input = 128 + Math.ceil(bytes / 3)
-    let output = Math.min(payload.max_tokens, limits.tokens - usage.tokens - input)
+    const cap = modelLimits(config)
+    const size = (candidate: Payload) => 128 + Math.ceil(new TextEncoder().encode(
+      JSON.stringify(adapterFor(config).body(config, candidate))).length / 3)
+    let input = size(payload)
+    const reserve = Math.min(payload.max_tokens, cap.output, Math.floor(cap.context / 4))
+    const available = Math.min(cap.input, cap.context - reserve)
+    if (input > available && payload.messages.length > 1) {
+      // Keep the original user goal even when a verifier has added a follow-up.
+      // Each later assistant tool call must travel with all its results.
+      const { messages } = payload
+      const starts: number[] = []
+      for (const [i, row] of messages.entries()) {
+        if (typeof row.content !== 'string') break
+        if (row.role === 'user') starts.push(i)
+      }
+      const goal = starts.at(-1)
+      if (goal !== undefined) {
+        for (let i = goal + 3; i < messages.length; i += 2) {
+          if (messages[i].role === 'assistant' && messages[i - 1].role === 'user') starts.push(i)
+        }
+        // Find the longest fitting suffix without repeatedly serializing every turn.
+        let low = 0, high = starts.length - 1
+        while (low <= high) {
+          const mid = Math.floor((low + high) / 2)
+          const start = starts[mid]
+          const suffix = messages.slice(start)
+          if (start > goal) suffix.unshift(messages[goal])
+          const candidate = { ...payload, messages: suffix }
+          const count = size(candidate)
+          if (count > available && mid < starts.length - 1) low = mid + 1
+          else {
+            payload = candidate
+            input = count
+            high = mid - 1
+          }
+        }
+      }
+    }
+    if (input > cap.input || input + 128 > cap.context)
+      throw new LimitReached('The latest request exceeds the model context window. Reduce attached content or choose a larger model.')
+    let output = Math.min(payload.max_tokens, cap.output, cap.context - input, limits.tokens - usage.tokens - input)
     if (output < 128) throw new LimitReached('Token limit reached. The next request would exceed the remaining budget.')
     const price = modelPrice(config.prefs, config.model)?.price
     const unpriced = usage.unpriced ?? (usage.cost === undefined ? usage.rounds : 0)

@@ -1,6 +1,6 @@
 import { authHeaders, providers } from './providers.mjs'
 
-const maxBody = 2 * 1024 * 1024
+const maxBody = 4 * 1024 * 1024
 export function isProviderPath(path) {
   return /^\/api\/[a-z0-9]+\/(models|messages|chat\/completions)$/.test(path)
 }
@@ -63,7 +63,7 @@ export async function relayRev9(request, send = (url, init) => globalThis.fetch(
     }
     const upstream = await send(upstreamURL.href, {
       method: request.method, body, redirect: 'manual',
-      signal: AbortSignal.timeout(listing ? 25_000 : 145_000),
+      signal: AbortSignal.timeout(listing ? 25_000 : 3_600_000),
       headers: { ...authHeaders(key, anthropic), ...(listing ? {} : { 'Content-Type': 'application/json' }) },
     })
     if (upstream.status >= 300 && upstream.status < 400) return jsonError(502, 'Unexpected provider redirect.')

@@ -369,7 +369,7 @@ export function App() {
     return () => window.removeEventListener('keydown', shortcut)
   })
   function send(event: FormEvent) { event.preventDefault(); void agent() }
-  const visibleRun = run && (chat.some(message => message.id === run.id) || run.status === 'paused' || job === 'autopilot') ? run : null
+  const visibleRun = run && (chat.some(message => message.id === run.id) || job === 'autopilot') ? run : null
   const panel = visibleRun || options.mode === 'Autopilot'
     ? <RunPanel run={visibleRun} busy={!!job} pause={pause} stop={() => void stopRun()} resume={resumeRun}
         storageLost={storageLost} stage={runtime.stage} settings={() => setRunSettings(true)} />

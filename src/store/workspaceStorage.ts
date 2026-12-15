@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { initialWorkspace, useRuntime, useWorkspace } from './state'
+import { changedThread, initialWorkspace, isolateLegacyFiles, useRuntime, useWorkspace } from './state'
 import { activateCheckpoints, forgetCheckpoints, retryCheckpoints } from './checkpoints'
 import { activateAutopilot, forgetAutopilot } from './autopilot'
 import { useEditor } from './editor'
@@ -78,8 +78,42 @@ function protectUnsaved(enabled: boolean) {
   else window.removeEventListener('beforeunload', warnOnExit)
 }
 
-function queue(workspace: Workspace) {
+function switchSession(workspace: Workspace, previous: Workspace) {
+  const outgoing = workspace.threads[0]
+  const incoming = previous.threads.find(item => item.fileId
+    ? !workspace.threads.some(thread => thread.fileId === item.fileId)
+    : item.chat.length && item.chat[0].id === workspace.chat[0]?.id)
+  const key = (id: string) => projectId + '/' + id
+  if (outgoing && (outgoing.chat[0]?.id === previous.chat[0]?.id || outgoing.fileId) && !previous.threads.includes(outgoing)) {
+    const id = outgoing.chat[0]?.id ?? outgoing.fileId
+    const editor = useEditor.getState()
+    const { pending } = useRuntime.getState()
+    if (id && (editor.tabs.length || pending.length))
+      sessions.set(key(id), { editor, runtime: { ...useRuntime.getInitialState(), pending } })
+  }
+  const id = incoming?.chat[0]?.id ?? incoming?.fileId
+  const session = id ? sessions.get(key(id)) : undefined
+  if (id) sessions.delete(key(id))
+  useEditor.setState(session ? syncTabs({ ...session.editor, visible: false }, workspace.files) : emptyEditor, true)
+  usePreviewOutput.setState(usePreviewOutput.getInitialState(), true)
+  useRuntime.setState({ ...useRuntime.getInitialState(), execution: useRuntime.getState().execution, chatEpoch: useRuntime.getState().chatEpoch + 1,
+    pending: session?.runtime.pending ?? [] }, true)
+}
+
+function queue(workspace: Workspace, previous: Workspace) {
   if (replacing) return
+  if (changedThread(workspace, previous)) switchSession(workspace, previous)
+  else if (workspace.threads !== previous.threads) {
+    // Deleting an archived conversation keeps its files and unsaved drafts recoverable.
+    const removed = previous.threads.find(item => !workspace.threads.includes(item))
+    const id = removed?.chat[0]?.id
+    const replacement = workspace.threads.find(item => item.fileId && item.tree === removed?.tree)
+    if (id) {
+      const session = sessions.get(projectId + '/' + id)
+      if (replacement && session) sessions.set(projectId + '/' + replacement.fileId, session)
+      sessions.delete(projectId + '/' + id)
+    }
+  }
   pending = workspace
   protectUnsaved(true)
   const { phase, temporary } = useWorkspaceStorage.getState()
@@ -125,7 +159,7 @@ export function openWorkspace() {
 export function openTemporaryWorkspace() {
   const state = useWorkspaceStorage.getState()
   if (state.ready || state.phase !== 'error') return
-  try { useWorkspace.setState(legacyWorkspace(legacy.read(), initialWorkspace), true) }
+  try { useWorkspace.setState(isolateLegacyFiles(legacyWorkspace(legacy.read(), initialWorkspace)), true) }
   catch { /* Keep the original bytes and open with the in-memory starter. */ }
   activateCheckpoints(projectId)
   activateAutopilot(projectId)
@@ -187,7 +221,7 @@ function activateProject(id: string, record: { workspace: Workspace; revision: s
   sessions.delete(id)
   replacing = true
   useEditor.setState(emptyEditor, true)
-  useWorkspace.setState(record.workspace, true)
+  useWorkspace.setState(isolateLegacyFiles(record.workspace), true)
   replacing = false
   if (session) useEditor.setState(syncTabs({ ...session.editor, visible: false }, record.workspace.files), true)
   useRuntime.setState(session?.runtime ?? useRuntime.getInitialState(), true)
@@ -219,7 +253,7 @@ export async function changeProject(change: ProjectChange) {
       activateProject(directory.active, record)
     }
     if (change.kind === 'delete') {
-      sessions.delete(change.id)
+      for (const id of sessions.keys()) if (id === change.id || id.startsWith(change.id + '/')) sessions.delete(id)
       forgetCheckpoints(change.id)
       forgetAutopilot(change.id)
     }

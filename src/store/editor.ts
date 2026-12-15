@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { closeTab, editTab, emptyEditor, openTab, syncTabs, type EditorSession } from '../workspace/editor'
 import { cleanPath } from '../workspace/paths'
-import { useWorkspace } from './state'
+import { changedThread, useWorkspace } from './state'
 
 // Drafts are local to this tab. The agent, sandbox, ZIP export and persistence
 // all continue to read only the saved workspace.
@@ -35,7 +35,7 @@ export function reloadFile(path: string) {
 }
 
 useWorkspace.subscribe((workspace, previous) => {
-  if (workspace.files === previous.files) return
+  if (workspace.files === previous.files || changedThread(workspace, previous)) return
   useEditor.setState(state => syncTabs(state, workspace.files))
   const { current, visible } = useEditor.getState()
   if (visible && current && !workspace.active && Object.hasOwn(workspace.files, current)) useWorkspace.setState({ active: current })

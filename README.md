@@ -88,6 +88,8 @@ The export libraries load on demand. `pdf-lib` 1.17.1 writes the PDF, `@pdf-lib/
 
 ## Usage estimates and prices
 
+Rev9 supports a combined context window of up to 1,000,000 tokens and up to 128,000 output tokens per coding or chat response. Input, including tool data and chat history, uses space in that window. Smaller model limits, remaining task budgets and timeouts still apply. Refresh the model list to load provider limits. The default total budget for new tasks is 2,000,000 tokens across all calls. Existing saved budgets are preserved. Adjust **Total tokens** in Autopilot settings if needed.
+
 Expand **Task estimate** under a reply for a token and cost breakdown by provider. The footer's **Usage estimates** shows totals for the current project. Planning, context summaries, fallback attempts, and model calls made during coding are included. Older usage without recorded provider attribution appears separately.
 
 Open **Connections → Pricing** on a connection to see catalog rates or enter manual USD rates per million input and output tokens. A request fee is optional. Rev9 uses compatible catalog pricing when supplied and saves the applied estimate with each task. An unpriced request is marked separately from any known dollar subtotal.
@@ -191,6 +193,10 @@ Open **Workspace → Workspace menu → Workspace storage** to see the most rece
 If a save fails, use **Retry save** after freeing space or fixing browser permissions. Rev9 keeps unsaved changes in the open tab. If another tab saved first, download your changes before reloading. When IndexedDB fails to open, **Work temporarily** lets you use the previous workspace if it can be read. Temporary changes need to be downloaded before reloading.
 
 ## Projects
+
+**New chat** starts with an empty file tree. Select an earlier chat to return to its saved files, folders and GitHub source. The preview and output reset on each switch. Editor drafts and pending sandbox changes stay in this browser tab. Versions of the same conversation use the same saved files. Skills and usage totals belong to the project.
+
+Older releases stored a single shared file tree. It stays with the chat open at upgrade. If there were chats but none was open, look under **Files → Saved files without a chat**. This section also keeps saved files after a chat is deleted. Open a set and send a message to work on it in a new chat. Earlier per-chat file versions cannot be reconstructed from the shared tree.
 
 Open the named project at the top of the sidebar to switch projects. Choose **New project** to start empty, or **Import project** to review and import files, a folder, or a ZIP into a new project. Use the row buttons to rename, duplicate, or delete a project. Deletion requires confirmation.
 

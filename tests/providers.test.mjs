@@ -153,6 +153,9 @@ test('one consent per connection across role changes and tasks, including automa
   await router().request('coder', payload)
   useWorkspace.setState({ chat: Array.from({ length: 26 }, (_, i) => ({ role: 'user', text: String(i) })) })
   await compactContext(router())
+  assert.equal(events.length, 3, 'short chats retain full history')
+  useWorkspace.setState({ chat: Array.from({ length: 26 }, (_, i) => ({ role: 'user', text: String(i).repeat(110000) })) })
+  await compactContext(router())
   await router().request('chat', payload)
   assert.deepEqual(events, ['ask Connect to OpenAI', 'send openai test-model', 'send openai other',
     'ask Connect to Anthropic', 'send anthropic test-model', 'send openai test-model'])
@@ -348,4 +351,48 @@ test('an explicit reasoning rejection retries without native settings, authentic
   status = 401
   await assert.rejects(apiRequest(config, 'chat/completions', new AbortController().signal, body), error => error.authentication)
   assert.equal(sent.length, 3)
+})
+
+test('large contexts retain complete turns and outputs respect catalog and task limits', async () => {
+  const { catalogLimits } = await import('../src/providers/limits.ts')
+  const { enforceLimits, emptyUsage, defaultLimits } = await import('../src/agent/budget.ts')
+  const { protocolHistory } = await import('../src/agent/context.ts')
+  const a = profile('openrouter')
+  const run = (messages, metadata = {}, limits = defaultLimits) => {
+    Object.assign(a.prefs.list[0], catalogLimits(metadata))
+    return enforceLimits(limits, () => emptyUsage, () => {})(a, { ...payload, messages, max_tokens: 128_000 }).payload
+  }
+  const history = protocolHistory(Array.from({ length: 39 }, (_, index) => ({
+    role: index % 2 ? 'assistant' : 'user', text: 'x'.repeat(55000)
+  })))
+  assert.equal(history[0].content.length, 55000)
+  const full = run(history)
+  assert.equal(full.messages.length, 39)
+  assert.equal(full.max_tokens, 128000)
+  const capped = run(history, { context_length: 1000000, top_provider: { context_length: 70000, max_completion_tokens: 16384 } })
+  assert.equal(capped.max_tokens, 16384)
+  assert.equal(capped.messages.at(-1), history.at(-1))
+  assert.ok(capped.messages.length < history.length)
+  const goal = { role: 'user', content: 'original goal' }
+  const reply = { role: 'assistant', content: [{ type: 'text', text: 'attempt' }] }
+  const repair = { role: 'user', content: 'check failed' }
+  const steps = [goal, { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(240000) }] },
+    { role: 'user', content: 'previous feedback' }, reply, repair]
+  assert.deepEqual(run(steps).messages, [goal, reply, repair])
+  assert.throws(() => run([goal, reply, { role: 'user', content: 'x'.repeat(240000) }]), /context window/)
+  assert.throws(() => run([history[0], reply, repair], {}, { ...defaultLimits, tokens: 2000 }), /remaining budget/)
+  assert.deepEqual(catalogLimits({ inputTokenLimit: 9000, outputTokenLimit: 2000 }), { inputLimit: 9000, outputLimit: 2000 })
+  assert.deepEqual(catalogLimits({ max_input_tokens: 8000, max_tokens: 1024 }), { inputLimit: 8000, outputLimit: 1024 })
+  assert.ok(run([], {}, { ...defaultLimits, tokens: 2000 }).max_tokens < 2000)
+})
+
+test('retry an explicit smaller provider output cap once for a model missing catalog metadata', async t => {
+  const { apiRequest } = await import('../src/providers/request.ts')
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    seen.push(JSON.parse(init.body).max_tokens)
+    return seen.length === 1 ? Response.json({ error: { message: 'Invalid max_tokens, must be at most 16,384' } }, { status: 400 }) : Response.json({})
+  })
+  await apiRequest({ ...profile('openrouter'), useRelay: false }, 'chat/completions', new AbortController().signal, { max_tokens: 128000 })
+  assert.deepEqual(seen, [128000, 16384])
 })

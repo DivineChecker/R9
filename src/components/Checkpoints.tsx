@@ -164,10 +164,10 @@ export function TaskChanges({ task, busy, expanded = false }: { task: Checkpoint
 }
 
 export function CheckpointHistory({ busy, close }: { busy: boolean; close: () => void }) {
-  const { tasks, loading, unavailable } = useCheckpoints()
+  const { tasks: history, loading, unavailable } = useCheckpoints()
   const [selected, setSelected] = useState('')
   const chat = useWorkspace(state => state.chat)
-  const threads = useWorkspace(state => state.threads)
+  const versions = useWorkspace(state => state.chatVersions?.[state.chat[0]?.id])
   const titles = useMemo(() => {
     const labels = new Map<string, string>()
     function add(items: Chat[]) {
@@ -176,9 +176,10 @@ export function CheckpointHistory({ busy, close }: { busy: boolean; close: () =>
       })
     }
     add(chat)
-    threads.forEach(item => add(item.chat))
+    versions?.others.forEach(item => add(item.chat))
     return labels
-  }, [chat, threads])
+  }, [chat, versions])
+  const tasks = history.filter(item => titles.has(item.id))
   const current = tasks.find(item => item.id === selected)
   return <Modal title="Task checkpoints" close={close}>
       <div className="cp-history-body">
@@ -188,7 +189,7 @@ export function CheckpointHistory({ busy, close }: { busy: boolean; close: () =>
           <h3>{titles.get(current.id) ?? 'Agent task'}</h3>
           <TaskChanges key={current.id} task={current} busy={busy} expanded />
         </> : <>
-          <p className="modal-copy">The last {CHECKPOINT_LIMIT} tasks across all chats in this browser.</p>
+          <p className="modal-copy">Checkpoints for this chat from the last {CHECKPOINT_LIMIT} project tasks.</p>
           {!tasks.length && <p className="cp-empty">{loading ? 'Loading checkpoints…' : 'No checkpoints yet. Send a task to get started.'}</p>}
           {tasks.map(task => <button key={task.id} className="cp-history-item" type="button" onClick={() => setSelected(task.id)}>
             <span>{titles.get(task.id) ?? 'Agent task'}<small>{new Date(task.created).toLocaleString()} · {task.status}</small></span>

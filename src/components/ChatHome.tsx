@@ -82,7 +82,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
 }) {
   const download = useDownloads()
   const { chat, threads, files, titles, github } = useWorkspace()
-  const { log, terminal: output } = useRuntime()
+  const { chatEpoch, log, terminal: output } = useRuntime()
   const storagePhase = useWorkspaceStorage(state => state.phase)
   const editing = useEditor(state => state.visible)
   const editorPath = useEditor(state => state.current)
@@ -123,6 +123,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
+  const savedFiles = threads.filter(thread => thread.fileId && thread.tree)
   const history = [chat, ...threads.map(item => item.chat)].filter(messages => messages.length)
   const deleting = history.find(messages => messages[0].id === deleteId)
   const query = search?.trim().toLowerCase()
@@ -211,6 +212,13 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     showChat()
     return true
   }
+  useEffect(() => {
+    setBinaryPath('')
+    setSelected([])
+    setWorkspaceTab('terminal')
+    setTerminalView('output')
+    setWorkspaceOpen(false)
+  }, [chatEpoch])
   function chooseChat(id?: string) {
     if (job || testing) { notify('Finish or stop the current run before switching chats.'); return }
     showChat()
@@ -226,7 +234,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     requestAnimationFrame(() => composer.current?.focus())
   }
   async function confirmDelete() {
-    if (job || !deleteId || deleteId === pausedThread || !deleteThread(deleteId)) { setDeleteId(null); return }
+    if (job || testing || !deleteId || deleteId === pausedThread || !deleteThread(deleteId)) { setDeleteId(null); return }
     if (deleting === chat) {
       setDraft('')
       setSelected([])
@@ -334,6 +342,14 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
             <IconButton title="Download project ZIP" onClick={() => download.zip()}><Download size={18} /></IconButton>
           </div>
         </div>
+        {savedFiles.length > 0 && <details className="saved-file-sets">
+          <summary>Saved files without a chat ({savedFiles.length})</summary>
+          {savedFiles.map(({ fileId, tree }) => <button type="button" disabled={!!job || testing} key={fileId}
+            onClick={() => { chooseChat(fileId); setProjectsOpen(true) }}>
+            <FolderCode size={15} /><span>{tree!.active || Object.keys(tree!.files)[0] || tree!.folders[0] || 'Files'}</span>
+            <small>{Object.keys(tree!.files).length} files</small>
+          </button>)}
+        </details>}
         {projectsOpen && <div className="home-files">
           {paths.map(path => <div className="listing-row" key={path}>
             <button type="button" className="listing-main" title={path} aria-current={workspaceOpen && tab === 'editor' && path === (binaryFile || editorPath)} onClick={() => showFile(path)}>
@@ -362,7 +378,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
               </button>
               <IconButton className="row-action" title={'Rename chat · ' + title} disabled={Boolean(job)}
                 onClick={() => setRenaming({ id, title })}><Pencil size={14} /></IconButton>
-              <IconButton className="row-action delete-chat" title={'Delete chat · ' + title} disabled={Boolean(job) || pausedThread === id}
+              <IconButton className="row-action delete-chat" title={'Delete chat · ' + title} disabled={Boolean(job) || testing || pausedThread === id}
                 onClick={() => setDeleteId(id)}><Trash2 size={16} /></IconButton>
             </div>
           })}</div> : <div className="no-history"><MessageSquareDashed size={24} strokeWidth={1.55} /><span>{search ? 'No matching chats' : 'No chats yet'}</span></div>}
@@ -394,7 +410,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
       </div>}
       <footer className="home-foot"><ShieldCheck size={14} />{storagePhase === 'saving' ? 'Saving…' : storagePhase === 'error' ? 'Storage needs attention' : 'Saved to IndexedDB'}<span>·</span><ProjectUsage /><span>·</span>Powered by {providerLabel}</footer>
       </section>
-      <WorkspacePanel open={workspaceOpen} tab={tab} select={selectWorkspaceTab} close={closeWorkspace} hasFiles={hasFiles}
+      <WorkspacePanel key={chatEpoch} open={workspaceOpen} tab={tab} select={selectWorkspaceTab} close={closeWorkspace} hasFiles={hasFiles}
         hasHtml={hasHtml} editorPath={editorPath} unsaved={unsaved} busy={Boolean(job)} fixBlocked={!!pausedThread} keys={previewKeys}
         terminalView={terminalView} setTerminalView={setTerminalView} notify={notify} openSource={showFile} requestEdit={requestEdit} requestFix={text => requestEdit(text, true)}
         attach={attachPath}
@@ -434,7 +450,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
       </form>
     </Modal>}
     {deleting && <Modal title="Delete chat?" close={() => setDeleteId(null)}>
-      <p className="modal-copy">This will permanently delete this conversation from chat history.</p>
+      <p className="modal-copy">This permanently deletes the conversation. Its saved files remain available under Files.</p>
       <p className="chat-delete-preview">{chatTitle(deleting, titles)}</p>
       {deleting === chat && draft.trim() && <p className="modal-copy">Your unsent draft will also be cleared.</p>}
       <div className="modal-actions">

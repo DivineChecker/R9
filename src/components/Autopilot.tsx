@@ -21,7 +21,7 @@ export function RunSettings({ config, save, close, autopilot }: {
           </label>
         })}
       </div>
-      <p className="modal-copy">Limits apply to new tasks. Tokens include estimates when providers omit usage. Pausing stops the Autopilot timer.</p>
+      <p className="modal-copy">Each request supports up to 1,000,000 context tokens and 128,000 output tokens, subject to model limits. Total tokens covers the whole task, including retries. Pausing stops the Autopilot timer.</p>
       {autopilot && <>
         <label className="form-label">Concurrent subagents
           <select value={agentLimit(draft.maxAgents)} onChange={event => setDraft({ ...draft, maxAgents: Number(event.target.value) })}>

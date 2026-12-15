@@ -3,7 +3,7 @@ import type { Format } from '../../server/providers.mjs'
 
 import type { ModelPrice } from '../usage/pricing'
 
-export type ModelInfo = { id: string; name?: string; price?: ModelPrice }
+export type ModelInfo = { id: string; name?: string; price?: ModelPrice; contextLimit?: number; inputLimit?: number; outputLimit?: number }
 export type Connection = { provider: string; format: Format; endpoint: string; model: string; retries: number; key: string; useRelay: boolean }
 export type ModelPrefs = { prices?: Record<string, ModelPrice>; pinned?: string[]; list: ModelInfo[]; manual: string[]; hidden: string[]; model: string }
 

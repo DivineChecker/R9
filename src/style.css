@@ -879,13 +879,30 @@ kbd { font: inherit; }
 .project-switcher svg, .project-list svg { flex: none; }
 .project-switcher bdi, .project-list bdi { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-switcher svg:last-child { color: #aaa9a4; }
-.project-dialog { padding-top: 6px; }
-.project-list { max-height: min(50vh, 360px); overflow: auto; display: grid; gap: 2px; padding: 3px; }
-.project-list .listing-row { min-width: 0; }
-.project-list .icon-button { flex: none; width: 34px; }
-.project-list .listing-main { min-height: 38px; }
-.project-list .listing-main[aria-current="true"] { color: #f0a889; }
+.home-shell .modal:has(.project-dialog) { width: min(548px, calc(100vw - 24px)); }
+.project-dialog { padding-top: 7px; min-width: 0; }
+.project-list { max-height: min(47dvh, 360px); overflow: auto; display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
+.project-list .listing-row { min-width: 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 12px; }
+.project-list .listing-row:hover { background: #ffffff07; }
+.project-list .listing-row:has([aria-current=true]) { background: #373431; border-color: #51453d; }
+.project-list .icon-button { flex: none; }
+.project-list .listing-main { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px; min-height: 38px; border-radius: 7px; font-size: 15px; }
+.project-list .listing-main[aria-current=true] svg { color: #f0a889; }
 .project-dialog .modal-actions { flex-wrap: wrap; }
+.project-commands { display: grid; grid-template-columns: auto auto auto; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid #41413f; }
+.home-shell .project-commands button { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; gap: 7px; padding: 10px 8px; font-size: 13px; }
+.saved-file-sets { font-size: 13px; color: #bdbbb6; padding: 0 8px 6px; max-height: 25vh; overflow: auto; }
+.saved-file-sets summary { cursor: pointer; }
+.saved-file-sets button { display: flex; gap: 8px; align-items: center; padding: 9px 4px; width: 100%; text-align: left; }
+.saved-file-sets button:hover { color: #fff; }
+.saved-file-sets span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+@media (max-width: 530px) {
+  .project-commands { grid-template-columns: 1fr; }
+  .home-shell .modal:has(.project-dialog) { padding: 16px; }
+  .project-list .listing-main { gap: 6px; padding: 5px; font-size: 14px; }
+  .home-shell .project-list .icon-button { width: 30px; }
+}
+
 
 .test-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .test-panel-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 13px 14px; border-bottom: 1px solid #373631; }

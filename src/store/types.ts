@@ -25,4 +25,5 @@ export type Workspace = {
   threads: Thread[]; chat: Chat[]; memory: string; summarized: number; tokens: { input: number; output: number }
 }
 
-type Thread = { chat: Chat[]; memory: string; summarized: number }
+export type ChatTree = Pick<Workspace, 'files' | 'folders' | 'active' | 'github'>
+export type Thread = { chat: Chat[]; memory: string; summarized: number; tree?: ChatTree; fileId?: string }

@@ -4,7 +4,7 @@ import { authHeaders } from '../../server/providers.mjs'
 import { messagesFormat, transportURL, viaRelay } from './connection'
 import type { Connection } from './types'
 
-export async function apiRequest(config: Connection, path: string, signal: AbortSignal, body?: object): Promise<Response> {
+export async function apiRequest(config: Connection, path: string, signal: AbortSignal, body?: object, adjustedLimit = false): Promise<Response> {
   const listing = !body
   const anthropic = listing ? config.format === 'anthropic' : messagesFormat(config)
   const relay = viaRelay(config)
@@ -17,7 +17,7 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
   try {
     response = await fetch(transportURL(config, path), {
       method: listing ? 'GET' : 'POST', headers, body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(listing ? 30_000 : 150_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(listing ? 30_000 : 3_600_000)]),
       credentials: relay ? 'same-origin' : 'omit', redirect: 'error', cache: 'no-store',
     })
   } catch (error) {
@@ -31,6 +31,19 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
     const failure = providerFailure(config, data, response.status, response.headers.get('retry-after'))
     if (failure.authentication) throw failure
     const reason = failure.message
+    // Some compatible gateways omit limits from /models. Only adjust a rejected
+    // output parameter, once, before any response or tool calls were streamed.
+    if (body && !adjustedLimit && [400, 422].includes(response.status) &&
+        /max[_ ](?:completion[_ ]|output[_ ])?tokens|output token limit/i.test(reason)) {
+      const field = 'max_completion_tokens' in body ? 'max_completion_tokens' : 'max_tokens'
+      const requested = Number((body as Record<string, unknown>)[field])
+      const limit = /(?:at most|up to|maximum(?: (?:allowed|value|number of tokens))?|less than or equal to|cannot exceed|<=|>)\s*(?:is|of|:|=)?\s*([\d,]+)/i.exec(reason)
+      const cap = Number(limit?.[1].replaceAll(',', ''))
+      if (cap >= 128 && cap < requested) {
+        log('Provider accepts up to ' + cap + ' output tokens. Retrying within its limit.', 'warn')
+        return apiRequest(config, path, signal, { ...body, [field]: cap }, true)
+      }
+    }
     if (body && [400, 422].includes(response.status) &&
         /reasoning(?:[_. ]effort)?|output_config|thinking|\beffort\b/i.test(reason) &&
         /unsupported|not supported|does not support|unknown|not permitted|unrecognized|invalid|must be|not allowed/i.test(reason)) {
@@ -39,7 +52,7 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
       if (fields.some(field => field in adjusted)) {
         for (const field of fields) delete adjusted[field]
         log('Model rejected the thinking setting. Retrying with prompt guidance only.', 'warn')
-        return apiRequest(config, path, signal, adjusted)
+        return apiRequest(config, path, signal, adjusted, adjustedLimit)
       }
     }
     // Some gateways implement only the original Chat Completions parameters.
@@ -47,12 +60,12 @@ export async function apiRequest(config: Connection, path: string, signal: Abort
       const adjusted: Record<string, unknown> = { ...body }
       if ('stream_options' in adjusted && /stream_options|include_usage/i.test(reason)) {
         delete adjusted.stream_options
-        return apiRequest(config, path, signal, adjusted)
+        return apiRequest(config, path, signal, adjusted, adjustedLimit)
       }
       if ('max_tokens' in adjusted && /max_completion_tokens/i.test(reason)) {
         adjusted.max_completion_tokens = adjusted.max_tokens
         delete adjusted.max_tokens
-        return apiRequest(config, path, signal, adjusted)
+        return apiRequest(config, path, signal, adjusted, adjustedLimit)
       }
     }
     throw failure
