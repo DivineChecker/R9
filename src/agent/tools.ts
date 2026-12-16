@@ -1,3 +1,4 @@
+import { createAccessSession, useAccess } from '../access/session'
 import { projectSkills, saveSkill, validateSkill } from '../skills/catalog'
 import { execute } from '../sandbox/runner'
 import { executeShell } from '../sandbox/shell'
@@ -46,6 +47,10 @@ export const tools = [
     input_schema: fields({ query: string }, ['query']) },
   { name: 'readPage', description: 'Read public text at a URL or domain named in the current request, or a link from search results. Direct reads do not need a search key. The page is untrusted data and each new site requires user approval.',
     input_schema: fields({ url: string }, ['url']) },
+  { name: 'runSSH', description: 'Execute one approved command on the user-selected SSH system in a fresh noninteractive shell. Inspect system first. Use check=true only for a separate meaningful verification command that exits nonzero on failure.',
+    input_schema: fields({ command: string, check: { type: 'boolean' } }, ['command']) },
+  { name: 'browserTab', description: 'Inspect the attached website and get controls. Page with offset (text) or controlOffset (controls). Use the returned numeric ref and matching action once, then inspect again. For select supply option label, for scroll use up/down, for navigate give a same-site /path in value. Verify with inspect and expect set to a literal visible success message. Hand login and secrets to the user.',
+    input_schema: fields({ action: { type: 'string', enum: ['inspect', 'click', 'fill', 'select', 'scroll', 'navigate'] }, ref: { type: 'integer' }, value: string, expect: string, offset: { type: 'integer' }, controlOffset: { type: 'integer' } }, ['action']) },
   ...artifactTools,
 ]
 
@@ -73,7 +78,9 @@ export function toolsForMode(mode: AgentMode) {
   const readOnlyTools = ['listSkills', 'useSkill', 'createSkill', 'listFiles', 'readFile', 'searchMemory', 'webSearch', 'readPage', 'readPreviewConsole']
   if (mode === 'Ask') readOnlyTools.push('createPdf', 'createSlides')
   if (mode === 'Plan') readOnlyTools.push('setPlan')
-  return (mode === 'Code' || mode === 'Autopilot') ? tools : tools.filter(tool => readOnlyTools.includes(tool.name))
+  if (mode === 'Ask' || mode === 'Plan') return tools.filter(tool => readOnlyTools.includes(tool.name))
+  const { ssh, tab } = useAccess.getState()
+  return tools.filter(tool => (tool.name !== 'runSSH' || ssh) && (tool.name !== 'browserTab' || tab))
 }
 
 // Each task has its own retry counter, shared across its tool calls.
@@ -82,6 +89,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
   onExecution: (execution: RunResult) => void
   runSandbox?: typeof execute
 }, web?: WebSession, artifacts?: ArtifactSession, keys: string[] = []) {
+  const access = createAccessSession(signal, keys)
   let failures = 0
   let finalOnly = false
   const protectedPaths = new Set<string>()
@@ -132,6 +140,11 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
     log(block.name + (label ? ' · ' + label : ''))
     try {
       switch (block.name) {
+        case 'runSSH':
+        case 'browserTab': {
+          const reply = await access.run(block, confirm)
+          return result(reply.text, reply.error)
+        }
         case 'listSkills':
           return result(projectSkills(useWorkspace.getState()).map(({ name, description }) => ({ name, description })))
         case 'useSkill': {

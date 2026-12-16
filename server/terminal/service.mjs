@@ -85,12 +85,13 @@ function httpsOrigin(origin) {
   catch { return false }
 }
 
-export function attachTerminal(server, { origin, password, runtime, clock = Date.now }) {
+export function attachTerminal(server, { origin, password, runtime, ssh, clock = Date.now }) {
   const configured = httpsOrigin(origin) && typeof password === 'string' && password.length >= 24
   const expected = configured ? sha(password) : null
   const sessions = new Map()
   let attempts = []
   let copyInProgress = false
+  let command
   let closeActiveShell
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536, perMessageDeflate: false })
 
@@ -126,6 +127,7 @@ export function attachTerminal(server, { origin, password, runtime, clock = Date
         }
         attempts = []
         sessions.clear()
+        command?.abort()
         closeActiveShell?.(4001, 'Terminal session replaced.')
         const token = randomBytes(32).toString('hex')
         sessions.set(sha(token).toString('hex'), clock() + sessionMs)
@@ -137,9 +139,28 @@ export function attachTerminal(server, { origin, password, runtime, clock = Date
       if (!session) { json(res, 401, { error: 'Unlock the terminal first.' }); return true }
       if (pathname === terminalRoute + '/logout') {
         sessions.delete(session.token)
+        command?.abort()
         closeActiveShell?.(4001, 'Terminal locked.')
         res.setHeader('Set-Cookie', cookieHeader('', 0))
         json(res, 200, { authenticated: false })
+      } else if (ssh && pathname === terminalRoute + '/ssh/list') {
+        try { json(res, 200, { targets: ssh.list() }) }
+        catch { json(res, 503, { error: 'Check the SSH target files and permissions on the relay.' }) }
+      } else if (ssh && pathname === terminalRoute + '/ssh/run') {
+        const body = await readJson(req, 32768)
+        if (authorized(req)?.token !== session.token) { json(res, 401, { error: 'Session expired.' }); return true }
+        if (command) { json(res, 409, { error: 'An SSH command is already running.' }); return true }
+        const controller = new AbortController()
+        command = controller
+        const timeout = setTimeout(() => controller.abort(), Math.min(300_000, session.expiry - clock()))
+        res.once('close', () => controller.abort())
+        try {
+          const result = await ssh.run(body.id, body.command, controller.signal)
+          controller.signal.throwIfAborted()
+          json(res, 200, result)
+        } catch {
+          if (!res.destroyed) json(res, 502, { error: 'SSH unavailable or interrupted. Check the host state before retrying.' })
+        } finally { clearTimeout(timeout); command = undefined }
       } else if (pathname === terminalRoute + '/workspace') {
         if (copyInProgress) { json(res, 409, { error: 'A workspace copy is running.' }); return true }
         copyInProgress = true
@@ -162,15 +183,16 @@ export function attachTerminal(server, { origin, password, runtime, clock = Date
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
     const session = authorized(req)
-    if (!configured || req.url !== terminalRoute + '/socket' || req.headers.origin !== origin || !session)
+    const id = ssh && /^\/api\/remote-terminal\/ssh\/([a-f0-9]{64})$/.exec(req.url)?.[1]
+    if (!configured || (!id && req.url !== terminalRoute + '/socket') || req.headers.origin !== origin || !session)
       return reject(socket, 403, 'Forbidden')
     if (wss.clients.size) return reject(socket, 409, 'Terminal Already Open')
-    wss.handleUpgrade(req, socket, head, ws => start(ws, session))
+    wss.handleUpgrade(req, socket, head, ws => start(ws, session, id))
   })
 
-  function start(ws, session) {
+  function start(ws, session, id) {
     let shell
-    try { shell = runtime.start() } catch { ws.close(1011, 'Shell could not start.'); return }
+    try { shell = id ? ssh.start(id) : runtime.start() } catch { ws.close(1011, 'Shell could not start.'); return }
     const child = shell.process
     const report = (type, message) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, message })) }
     let lastInput = clock()
@@ -222,6 +244,7 @@ export function attachTerminal(server, { origin, password, runtime, clock = Date
   }
 
   server.once('close', () => {
+    command?.abort()
     for (const client of wss.clients) client.terminate()
     wss.close()
   })

@@ -1,3 +1,4 @@
+import { serverName, sshRequest, useAccess, type Server } from '../access/session'
 import { ExternalLink, FolderUp, Lock, Terminal as TerminalIcon, X } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -24,9 +25,13 @@ async function terminalRequest(path: string, body?: object, signal?: AbortSignal
   return result
 }
 
-export default function RemoteTerminal({ visible, close, keys }: { visible: boolean; close: () => void; keys: string[] }) {
+export default function RemoteTerminal({ visible, close, keys, busy }: { busy: boolean; visible: boolean; close: () => void; keys: string[] }) {
   const [availability, setAvailability] = useState<Availability>('checking')
   const [connection, setConnection] = useState<Connection>('closed')
+  const attached = useAccess(state => state.ssh)
+  const [servers, setServers] = useState<Server[]>([])
+  const [selected, select] = useState(attached?.id ?? '')
+  const server = servers.find(s => s.id === selected)
   const [address, setAddress] = useState(() => getSaved(terminalUrlStorage, ''))
   const [savedAddress, setSavedAddress] = useState(() => {
     try { return weenyOrigin(getSaved(terminalUrlStorage, '')) } catch { return '' }
@@ -49,6 +54,23 @@ export default function RemoteTerminal({ visible, close, keys }: { visible: bool
     }).catch(() => { if (!controller.signal.aborted) setAvailability('unavailable') })
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (availability !== 'ready') return
+    const controller = new AbortController()
+    sshRequest<{ targets: Server[] }>('list', {}, controller.signal).then(data => {
+      if (!controller.signal.aborted) setServers(data.targets)
+    }).catch(e => { if (!controller.signal.aborted) setError(messageOf(e)) })
+    return () => controller.abort()
+  }, [availability])
+
+  useEffect(() => {
+    if (availability === 'locked') {
+      useAccess.setState({ ssh: undefined })
+      setServers([])
+      select('')
+    }
+  }, [availability])
 
   useEffect(() => {
     if (availability !== 'ready' || !host.current) return
@@ -126,7 +148,9 @@ export default function RemoteTerminal({ visible, close, keys }: { visible: bool
     if (socket.current || !term.current) return
     setError('')
     setNotice('')
-    const url = new URL(terminalBase + '/socket', window.location.href)
+    if (selected && !server) { setError('Choose a configured server.'); return }
+    term.current.reset()
+    const url = new URL(terminalBase + (server ? '/ssh/' + server.id : '/socket'), window.location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const client = new WebSocket(url)
     client.binaryType = 'arraybuffer'
@@ -208,9 +232,9 @@ export default function RemoteTerminal({ visible, close, keys }: { visible: bool
   return <section className="remote-terminal" aria-label="Weeny Linux terminal" hidden={!visible}>
     <header className="remote-terminal-toolbar">
       <IconButton title="Back to execution output" onClick={close}><X size={17} /></IconButton>
-      <strong><TerminalIcon size={17} />Linux terminal</strong>
+      <strong><TerminalIcon size={17} />{server ? server.alias : 'Linux terminal'}</strong>
       {availability === 'ready' && <div className="remote-terminal-controls" ref={shellControls}>
-        <button type="button" className="cp-action" disabled={pending} onClick={openCopy}><FolderUp size={16} />Copy workspace</button>
+        {!server && <button type="button" className="cp-action" disabled={pending} onClick={openCopy}><FolderUp size={16} />Copy workspace</button>}
         {connection === 'closed'
           ? <button type="button" className="cp-action" onClick={connect}>Start shell</button>
           : <button type="button" className="cp-action" onClick={() => socket.current?.close()}>Disconnect</button>}
@@ -243,6 +267,32 @@ export default function RemoteTerminal({ visible, close, keys }: { visible: bool
     </form>}
     {error && <p className="remote-terminal-status form-error" role="alert">{error}</p>}
     {availability === 'ready' && <>
+      <div className="access-ssh">
+        <select aria-label="Shell destination" value={selected} disabled={connection !== 'closed' || busy}
+          onChange={event => {
+            useAccess.setState({ ssh: undefined })
+            select(event.target.value)
+            term.current?.reset()
+            setNotice('')
+            setError('')
+          }}>
+          <option value="">Weeny · Linux shell</option>
+          {servers.map(s => <option key={s.id} value={s.id}>{serverName(s)}</option>)}
+        </select>
+        {server ? <>
+          <button type="button" className="cp-action" disabled={!attached && busy}
+            onClick={() => useAccess.setState({ ssh: attached ? undefined : server })}>
+            {attached ? 'Detach from agent' : 'Attach to agent'}
+          </button>
+          <details><summary>SSH access</summary>
+            <p>Install this public key on the target account. Agent commands use separate noninteractive sessions and always require approval. Stop closes the connection. Remote processes may continue.</p>
+            <code>{server.publicKey}</code>
+          </details>
+        </> : <details><summary>Add an SSH system</summary>
+          <p>On the relay, run this from the Rev9 checkout using the target’s verified public SSH host key. Add the printed client public key to the remote user’s authorized_keys and refresh Studio.</p>
+          <code>weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs /data/rev9-studio-terminal/ssh-servers my-server HOST USER 22 "ssh-ed25519 HOST_PUBLIC_KEY"</code>
+        </details>}
+      </div>
       <div ref={host} className="remote-xterm" aria-label="Interactive Linux shell" />
       <p className="remote-terminal-status" role="status">{connection === 'open' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : 'Disconnected'}
         {notice && ' · ' + notice}{connection === 'open' && ' · Shift+Esc for controls'}</p>

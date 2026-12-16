@@ -1,3 +1,4 @@
+import { BrowserAccess } from './BrowserAccess'
 import { ChartNoAxesColumnIncreasing, CodeXml, Database, Ellipsis, FileDiff, FlaskConical, Github, History, Play, Terminal as TerminalIcon, X } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useRuntime } from '../store/state'
@@ -20,7 +21,7 @@ const allTabs = [
   { id: 'terminal', label: 'Terminal', icon: TerminalIcon },
 ] as const
 export type WorkspaceTab = typeof allTabs[number]['id']
-export type TerminalView = 'output' | 'shell'
+export type TerminalView = 'output' | 'shell' | 'browser'
 
 type Props = {
   showPreview: () => void; open: boolean; tab: WorkspaceTab; select: (tab: WorkspaceTab) => void; close: () => void
@@ -157,11 +158,13 @@ export function WorkspacePanel(props: Props) {
       className="workspace-tabpanel workspace-terminal" hidden={tab !== 'terminal'}>
       <div className="workspace-terminal-switch" role="group" aria-label="Terminal view">
         <button type="button" aria-pressed={terminalView === 'output'} onClick={() => setTerminalView('output')}>Output</button>
-        <button type="button" aria-pressed={terminalView === 'shell'} onClick={() => setTerminalView('shell')}>Linux shell</button>
+        <button type="button" aria-pressed={terminalView === 'shell'} onClick={() => setTerminalView('shell')}>Linux shell / SSH</button>
+        <button type="button" aria-pressed={terminalView === 'browser'} onClick={() => setTerminalView('browser')}>Browser</button>
       </div>
+      {terminalView === 'browser' && <BrowserAccess busy={busy} />}
       {terminalView === 'output' && <ExecutionOutput visible={terminal} />}
       {(shellStarted || shell) && <React.Suspense fallback={shell ? <p className="editor-loading">Opening Linux shell…</p> : null}>
-        <RemoteTerminal visible={shell} close={() => setTerminalView('output')} keys={keys} />
+        <RemoteTerminal busy={busy} visible={shell} close={() => setTerminalView('output')} keys={keys} />
       </React.Suspense>}
     </div>
     {dialog === 'history' && <CheckpointHistory busy={busy} close={closeDialog} />}

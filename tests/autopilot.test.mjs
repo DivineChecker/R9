@@ -177,3 +177,26 @@ test('Autopilot interleaves public updates and tools and withholds unsuccessful 
   assert.deepEqual(useActivity.getState()['auto-feed'].updates.map(entry => entry.text || entry.action),
     ['I’ll inspect the test.', 'Updated the plan', 'Wrote main.js'])
 })
+
+test('Autopilot requires an independent SSH check after a remote action', async t => {
+  const { useAccess } = await import('../src/access/session.ts')
+  useAccess.setState({ ssh: { id: 'fixture', alias: 'fixture', user: 'deploy', host: 'demo.test', port: 22 } })
+  t.after(() => useAccess.setState({}, true))
+  const commands = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/remote-terminal/ssh/run')
+    commands.push(JSON.parse(options.body).command)
+    return Response.json({ code: 0, output: 'fixture server output' })
+  })
+  const opts = { approve: async () => true }
+  const change = () => call('runSSH', { command: 'apply change' })
+  const verify = () => call('runSSH', { command: 'check health', check: true })
+  const localOnly = scenario([[plan(), change(), check(), finish()]], opts)
+  assert.equal((await localOnly.start()).status, 'unverified')
+  const stale = scenario([[plan(), verify(), change(), finish()]], opts)
+  assert.equal((await stale.start()).status, 'unverified')
+  const checked = scenario([[plan(), change(), verify(), finish()]], opts)
+  assert.equal((await checked.start()).status, 'verified')
+  assert.equal(commands.length, 5)
+  assert.doesNotMatch(JSON.stringify(checked.current()), /fixture server output/)
+})

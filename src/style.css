@@ -1078,3 +1078,22 @@ kbd { font: inherit; }
 .activity-history > div + div { margin-top: 4px; }
 .activity-history p { white-space: pre-wrap; color: #cecdc8; margin: 4px 0 8px; }
 @media (prefers-reduced-motion: reduce) { .task-thinking .thinking i { animation: none; } }
+
+.workspace-terminal-switch { flex-wrap: wrap; }
+.workspace-menu { max-height: min(45dvh, 320px); overflow: auto; }
+.access-browser { overflow: auto; width: min(100%, 520px); margin: auto; padding: 24px; color: #cac6bf; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.access-browser h2 { font-size: 19px; color: #f4eee8; margin: 12px 0 6px; font-weight: 600; }
+.access-browser ol { list-style: decimal; padding-left: 1.4em; margin: 16px 0; }
+.access-browser li + li { margin-top: 8px; }
+.access-buttons, .access-chips, .access-ssh { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.access-buttons { margin: 16px 0; }
+.access-buttons button, .access-chips button { display: inline-flex; gap: 7px; align-items: center; }
+.access-browser > svg, .access-ssh summary, .access-chips button { color: var(--orange); }
+.access-chips { margin-bottom: 8px; }
+.access-chips button { max-width: 100%; overflow-wrap: anywhere; padding: 5px 10px; border-radius: 16px; font-size: 13px; background: #48352d; }
+.access-ssh { max-height: 45%; overflow: auto; padding: 8px 12px; font-size: 13px; color: #ccc6bf; }
+.access-ssh select { flex: 1; min-width: 10em; max-width: 100%; padding: 6px; border-radius: 6px; background: #31312e; }
+.access-ssh details { width: 100%; overflow-wrap: anywhere; }
+.access-ssh summary { cursor: pointer; }
+.access-ssh p { margin: 6px 0; }
+.access-ssh code { user-select: all; }

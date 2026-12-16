@@ -25,6 +25,7 @@ type Activity = { steps: Step[]; updates: Entry[]; draft: string; started: numbe
 export const useActivity = create<Record<string, Activity>>(() => ({}))
 
 const completed: Record<string, string> = {
+  runSSH: 'Ran SSH command', browserTab: 'Used shared tab',
   listSkills: 'Listed skills', useSkill: 'Read a skill', createSkill: 'Saved a skill', setPlan: 'Updated the plan',
   listFiles: 'Listed files', readFile: 'Read', editFile: 'Edited', writeFile: 'Wrote', createFile: 'Created',
   deleteFile: 'Deleted', runCode: 'Ran code', runCheck: 'Ran check', readPreviewConsole: 'Read preview console',
@@ -35,6 +36,7 @@ const completed: Record<string, string> = {
 
 export type Updates = ReturnType<typeof trackActivity>['updates']
 const actions: Record<string, string> = {
+  runSSH: 'Working on the SSH server', browserTab: 'Using the shared tab',
   listSkills: 'Checking available skills', useSkill: 'Reading a skill', createSkill: 'Preparing a skill',
   setPlan: 'Updating the plan', listFiles: 'Checking workspace files', readFile: 'Reading a file',
   editFile: 'Editing a file', writeFile: 'Writing a file', createFile: 'Creating a file', deleteFile: 'Requesting deletion',

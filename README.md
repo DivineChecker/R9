@@ -158,7 +158,7 @@ The renderer runs inside an iframe sandbox with an opaque origin. Its content se
 
 ## Weeny Linux terminal
 
-Switch to **Workspace → Terminal → Linux shell** for a real Bash PTY on a private Weeny deployment of Rev9 Studio. Copy the deployment's HTTPS URL into Linux shell on the existing hosted site to open it in a separate tab. The Weeny copy includes the same workspace editor, browser preview and API relay. Browser files are origin-specific, so use the existing ZIP export and import to move a project between the two sites.
+Switch to **Workspace → Terminal → Linux shell / SSH** for a real Bash PTY on a private Weeny deployment of Rev9 Studio. Copy the deployment's HTTPS URL into Linux shell on the existing hosted site to open it in a separate tab. The Weeny copy includes the same workspace editor, browser preview and API relay. Browser files are origin-specific, so use the existing ZIP export and import to move a project between the two sites.
 
 ### Deploy to an existing Weeny server
 
@@ -188,7 +188,42 @@ Read `/data/rev9-studio-terminal/terminal-password` in that private SSH session 
 - Networking for the terminal is off by default. On an owner-only deployment running trusted code, set `REV9_TERMINAL_NETWORK=bridge` with `weeny env` to allow package downloads and other outbound requests. This does not change the browser sandbox or publish container ports.
 - **Disconnect** ends the shell and keeps its files. **Hide terminal** keeps the connection open. There is one active shell per app, with a 15-minute idle timeout and a one-hour session limit.
 
-No model tool controls the remote shell. The existing `readPreviewConsole` tool reads browser preview diagnostics.
+The interactive terminal stays under manual control. Agent SSH commands use a separate approved connection.
+
+## Connect a system or a website
+
+Open **+ → Connect SSH server** or **+ → Connect browser tab**. The same controls are under **Workspace → Terminal**. Attach targets before sending a Code or Autopilot task. Attached targets appear above the prompt and are cleared when switching conversations or projects and on reload. Ask, Plan and delegated agents have no remote tools. The local Python and JavaScript sandboxes stay offline.
+
+### Register an SSH system
+
+Use a private owner-only deployment. Rotate any terminal passphrase or relay token previously shared with others. The relay needs the OpenSSH client, ssh-keygen and Python 3. The remote machine needs a reachable SSH service with a dedicated, restricted non-root account. Agent commands run under its default shell. Linux, macOS and Windows have different shell commands and service managers.
+
+1. Obtain the server's **public host key** from its trusted console. On Linux, run `cat /etc/ssh/ssh_host_ed25519_key.pub`. Verify the host identity independently. Never send a private key or password to the model.
+2. Provision a target on the relay as the account running Studio. For the Weeny app in this guide, replace the example address, account and public key in the following command. Use a separate lowercase alias for each system.
+
+```sh
+weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs \
+  /data/rev9-studio-terminal/ssh-servers staging vps.example.org deploy 22 \
+  "ssh-ed25519 REPLACE_WITH_VERIFIED_HOST_PUBLIC_KEY"
+```
+
+3. Add the single printed **client public key** to the destination account's authorized_keys. Limit its permissions to the work required. The new private key stays in the relay's data directory. No private key upload is needed. Keep the directory outside the release, workspace and web root. An absolute `REV9_SSH_DIR` overrides the default `$WEENY_DATA_DIR/ssh-servers`.
+4. Refresh Studio, unlock **Linux shell / SSH**, select the server and choose **Start shell** to test interactively. Choose **Attach to agent** for model tools. Interactive input and shell history do not go to the model. The agent starts a fresh noninteractive session per command, independent of your current shell directory. No password or automatic sudo prompt is handled.
+5. Start with a small task such as “Check the attached machine's OS and available disk space. Make no changes.” For an installation, ask for a preflight, backup and a final health check. Review the target, complete command, files and privilege requirements before approving. To revoke access, remove the client public key from the destination, end running sessions and move its alias directory outside the configured directory. Re-provision with a verified new host key if the server identity changes.
+
+A single command is limited to five minutes and 16 KiB of input. Output is bounded to 64 KiB and the model sees at most 14,000 characters after review. Stop, timeout or logout closes the local SSH process. Check the remote state before retrying because detached processes and completed actions can survive disconnection.
+
+### Share a website
+
+1. Open **Terminal → Browser** on your trusted HTTPS Studio origin. Download and extract the generated extension. It is bound to that origin. In desktop Chrome or Brave, enable Developer mode in Extensions and choose **Load unpacked**. On Firefox, use **about:debugging → This Firefox → Load Temporary Add-on** and select manifest.json. Temporary add-ons must be reloaded after a browser restart.
+2. Refresh Studio. Sign in to the site yourself. On its tab, click the extension, return to Studio and click **Attach shared tab**. The extension shares one selected top-level HTTP(S) site for up to 30 minutes. Switching to another origin requires sharing again. Click the extension again in the shared tab or use **Stop sharing** to revoke access. Detaching a composer chip only removes the target from the agent.
+3. The agent can inspect page text, click, fill ordinary inputs, select options, scroll and navigate to a path on the same site. Review each action, especially submissions under your signed-in identity. Browser-internal pages, private windows, cross-origin frames, custom widgets, CAPTCHA and sign-in or protected fields may require manual work. The extension has no model-provided JavaScript execution tool.
+
+### Review and verification
+
+Every SSH command and browser interaction requires explicit approval. Inspection reads a bounded snapshot into Studio. Review page content and nonempty SSH output separately before sharing it with your task's providers. Filtering cannot guarantee removal of secrets. Deny any result containing sensitive information. Treat all external content as untrusted. Approved data can appear in replies and conversation history.
+
+For SSH, verify with a separate meaningful command whose nonzero exit indicates failure. For the browser, verify an expected visible string with a fresh inspection. A passing local sandbox test alone cannot verify an external action. These checks verify only the chosen condition. Workspace checkpoints and Revert affect local project files only. They cannot undo actions on a machine or website.
 
 ## Workspace storage
 

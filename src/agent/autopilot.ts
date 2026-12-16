@@ -1,3 +1,4 @@
+import { remoteNames, checkName, isCheck } from '../access/session'
 import { withUpdates, type Updates } from './activity'
 import { OUTPUT_TOKENS } from '../providers/limits'
 import { createVerifier } from './verification'
@@ -29,7 +30,7 @@ const autoTools = [
   { name: 'finishGoal', description: 'Finish the run and provide any remaining problems. The application determines verification from current check results.',
     input_schema: fields({ problems: string }, ['problems']) },
 ]
-const enabled = [...toolsForMode('Autopilot'), ...autoTools]
+const externalChecks: string[] = remoteNames.map(checkName)
 
 export class PauseRun extends Error {}
 export class StopRun extends Error {}
@@ -80,10 +81,15 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   const settings = get()
   const clean = (value: string) => redact(value, keys)
   const team = openAgentRouter && createDelegation({ get, update, signal, approve, openRouter: openAgentRouter, clean, runSandbox })
+  const enabled = [...toolsForMode('Autopilot'), ...autoTools]
   const available = team?.max ? [...enabled, ...delegationTools] : enabled
   const verifier = createVerifier(signal, keys, { sandbox: runSandbox })
   const automatic = 'Rev9 automatic checks'
   const namedChecks = () => get().checks.filter(check => check.name !== automatic)
+  // An interrupted task cannot reuse evidence about a remote machine or a previously shared tab.
+  if (settings.checks.some(item => externalChecks.includes(item.name)))
+    update({ checks: settings.checks.map(item => externalChecks.includes(item.name)
+      ? { ...item, ok: false, detail: 'Recheck after resume.' } : item) })
   let execution: RunResult | undefined
   let finish: string | undefined
   let recovering = false
@@ -92,7 +98,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   }, web, artifacts, keys)
   const messages: ApiMessage[] = protocolHistory(useWorkspace.getState().chat.slice(useWorkspace.getState().summarized).filter(item => item.id !== settings.id))
   messages.push({ role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({
-    goal, steps: settings.steps, checks: settings.checks.map(({ version, ...check }) => check),
+    goal, steps: settings.steps, checks: get().checks.map(({ version, ...check }) => check),
     note: settings.checkpointReady && settings.usage.rounds ? 'Resumed. Read the current workspace and rerun checks as needed.' : 'Publish the plan first.',
   }) + customSkillData(goal, useWorkspace.getState()) })
   const options = { mode: 'Autopilot', detail: settings.detail } as const
@@ -122,13 +128,25 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck'].includes(call.name))
       return result('Publish a plan with setPlan before edits or sandbox execution.', true)
     if (team && (call.name === 'mergeAgentChanges' || call.name === 'readAgentChange')) return team.review(call)
+    if (remoteNames.includes(call.name)) {
+      if (!get().steps.length) return result('Publish the plan before remote work.', true)
+      const name = checkName(call.name)
+      const version = await workspaceVersion()
+      const record = (ok: boolean, detail: string) => update({ checks: [
+        ...get().checks.filter(item => item.name !== name), { name, ok, detail, version },
+      ] })
+      record(false, 'Needs a fresh external check.')
+      const response = await session.toolCall(call)
+      if (!response.is_error && isCheck(call)) record(true, call.name === 'runSSH' ? 'Approved command exited 0.' : 'Expected visible text found.')
+      return response
+    }
     execution = undefined
     const check = call.name === 'runCheck'
     let name = ''
     let version = ''
     if (check) {
       name = clean(textParam(call.input, 'name', 100)).trim()
-      if (!name || name === automatic || !['python', 'javascript'].includes(String(call.input.language)))
+      if (!name || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
         return result('Provide a check name and Python or JavaScript.', true)
       if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
         return result('Use an existing check name. This run already has 12 named checks.', true)
@@ -163,7 +181,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     signal.throwIfAborted()
     if (finish || !verification(namedChecks(), version)) {
       if (finish !== undefined) return { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
-      return 'Continue with tools. Execute relevant runCheck checks on the current files, or call finishGoal and explain why verification is unavailable.'
+      return 'Continue with tools. Use runCheck for local files, runSSH with check=true for the SSH target and browserTab inspect with expect for a shared site, or call finishGoal and explain why verification is unavailable.'
     }
     const verdict = await verifier.verify()
     signal.throwIfAborted()

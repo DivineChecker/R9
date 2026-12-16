@@ -1,3 +1,4 @@
+import { useAccess } from '../access/session'
 import {
   Activity,
   ArrowUp,
@@ -11,6 +12,8 @@ import {
   FileDown,
   FlaskConical,
   FolderCode,
+  Globe,
+  Server,
   ListChecks,
   MessageCircle,
   MessageSquare,
@@ -79,6 +82,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
   transcript: ReactNode; notify: (message: string) => void
 }) {
   const download = useDownloads()
+  const access = useAccess()
   const { chat, threads, files, titles, github } = useWorkspace()
   const { chatEpoch, log, terminal: output } = useRuntime()
   const editing = useEditor(state => state.visible)
@@ -210,6 +214,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     return true
   }
   useEffect(() => {
+    useAccess.setState({}, true)
     setBinaryPath('')
     setSelected([])
     setWorkspaceTab('terminal')
@@ -274,6 +279,10 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     if (connecting && window.innerWidth <= 800) { setWorkspaceOpen(false); setSidebar(false) }
   }, [connecting])
   const input = connectionPrompt || <form className="chat-box" onSubmit={send}>
+    {(access.ssh || access.tab) && <div className="access-chips">
+      {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
+      {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
+    </div>}
     <textarea ref={composer} aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
       placeholder={options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}
@@ -292,6 +301,10 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
           </button>
           {popup === 'add' && <div id="composer-add-menu" className="workspace-menu">
             <button type="button" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={16} />Skills</button>
+            {(['shell', 'browser'] as const).map(view => <button type="button" key={view} onClick={() => {
+              setPopup(null); setWorkspaceTab('terminal'); setTerminalView(view); setWorkspaceOpen(true)
+              if (window.innerWidth <= 800) setSidebar(false)
+            }}>{view === 'shell' ? <><Server size={16} />Connect SSH server</> : <><Globe size={16} />Connect browser tab</>}</button>)}
             <button type="button" onClick={() => { setFileFilter(''); setSelected([]); setPopup('files') }}><Paperclip size={16} />Attach workspace files</button>
             <button type="button" disabled={Boolean(job)} onClick={() => { setPopup(null); setImportOpen('files') }}><Upload size={16} />Import files, folders or ZIP</button>
           </div>}

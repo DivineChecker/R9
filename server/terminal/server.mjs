@@ -9,6 +9,7 @@ import { isProviderPath, relayRev9 } from '../rev9.mjs'
 import { relayWeb, webRoute } from '../web/relay.mjs'
 import { relayClient, readPublicPage } from '../web/node.mjs'
 import { makeDockerRuntime } from './runtime.mjs'
+import { makeSSH } from './ssh.mjs'
 import { attachTerminal } from './service.mjs'
 
 const root = fileURLToPath(new URL('../../dist/client/', import.meta.url))
@@ -76,5 +77,6 @@ const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, 
     if (!res.destroyed) res.end('Request could not be served.')
   }
 })
-const terminal = attachTerminal(server, { origin, password, runtime })
+const ssh = makeSSH(process.env.REV9_SSH_DIR || (configDir && resolve(configDir, 'ssh-servers')))
+const terminal = attachTerminal(server, { origin, password, runtime, ssh })
 server.listen(port, '127.0.0.1', () => console.log('Rev9 Studio listening on port ' + port))
