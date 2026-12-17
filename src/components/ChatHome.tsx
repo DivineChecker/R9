@@ -1,3 +1,4 @@
+import { account } from '../store/storage'
 import { useAccess } from '../access/session'
 import {
   Activity,
@@ -305,7 +306,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
             {(['shell', 'browser'] as const).map(view => <button type="button" key={view} onClick={() => {
               setPopup(null); setWorkspaceTab('terminal'); setTerminalView(view); setWorkspaceOpen(true)
               if (window.innerWidth <= 800) setSidebar(false)
-            }}>{view === 'shell' ? <><Server size={16} />Connect SSH server</> : <><Globe size={16} />Connect browser tab</>}</button>)}
+            }}>{view === 'shell' ? <><Server size={16} />{account && account !== 'owner' ? 'Open Linux terminal' : 'Connect SSH server'}</> : <><Globe size={16} />Connect browser tab</>}</button>)}
             <button type="button" onClick={() => { setFileFilter(''); setSelected([]); setPopup('files') }}><Paperclip size={16} />Attach workspace files</button>
             <button type="button" disabled={Boolean(job)} onClick={() => { setPopup(null); setImportOpen('files') }}><Upload size={16} />Import files, folders or ZIP</button>
           </div>}

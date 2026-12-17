@@ -1,3 +1,4 @@
+import { weenyIdentity } from '../server/terminal/identity.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -94,23 +95,23 @@ test('workspace input handles quoting, reports exit status and filters the provi
 test('relay enforces login, origin and upload limits, and only exposes the feature when configured', async t => {
   assert.equal(makeFreestyle({}), undefined)
   const origin = 'https://studio.example'
-  const password = 'fixture-passphrase-1234567890'
+  const identify = weenyIdentity('owner@example.org')
   const server = createServer((req, res) => adapter.route(req, res, req.url))
   let calls = 0
-  const adapter = attachTerminal(server, { origin, password, freestyle: {
+  const adapter = attachTerminal(server, { origin, identify, runtimeFor: () => ({}), cloudFor: () => ({
     close: async () => {}, run: async () => { calls++; return { code: 0, output: 'ok' } },
-  } })
+  }) })
   server.listen(0, '127.0.0.1')
   t.after(() => server.close())
   await once(server, 'listening')
-  const headers = { Origin: origin, 'Content-Type': 'application/json' }
+  const headers = { Origin: origin, 'X-Weeny-User': 'owner@example.org', 'X-Rev9-Account': 'owner', 'Content-Type': 'application/json' }
   const post = (path, body, h = headers) => fetch('http://127.0.0.1:' + server.address().port + terminalRoute + path, {
     method: 'POST', headers: h, body: JSON.stringify(body),
   })
   const path = '/freestyle/run'
   const body = { command: 'true', attachment: crypto.randomUUID(), files: [] }
   assert.equal((await post(path, body)).status, 401)
-  const login = await post('/login', { password })
+  const login = await post('/session', {})
   assert.equal((await login.json()).freestyle, true)
   headers.Cookie = login.headers.get('set-cookie').split(';')[0]
   assert.equal((await post(path, body, { ...headers, Origin: 'null' })).status, 403)

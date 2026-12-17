@@ -172,23 +172,33 @@ npx --yes weeny-cloud@0.19.2 push . rev9-studio-terminal --build "npm ci && npm 
 npx --yes weeny-cloud@0.19.2 ssh "weeny expose rev9-studio-terminal 3019 --private"
 ```
 
-In a private SSH session, run the setup script and configure the exact origin that `weeny expose` returned.
+### Set up private team access
 
-```sh
-sh /apps/rev9-studio-terminal/current/server/terminal/setup-password.sh
-weeny env rev9-studio-terminal REV9_TERMINAL_ORIGIN=https://your-rev9.onweeny.com
+Rev9 uses the signed-in email forwarded by Weeny on a **private** app. From your SSH session on the existing Weeny VM, run the following in the checkout, using your own deployed URL.
+
+```bash
+cd ~/R9
+git pull --ff-only origin main
+bash server/terminal/deploy-team.sh https://your-rev9.onweeny.com
 ```
 
-Read `/data/rev9-studio-terminal/terminal-password` in that private SSH session and enter it in **Linux shell**. The app runs on the localhost port, expects an exact HTTPS origin for terminal requests, and uses a secure HttpOnly session cookie. Keep the Weeny route private. A different host data directory can be configured with `REV9_TERMINAL_PASSWORD_FILE`. A new passphrase takes effect after restarting the server.
+The script asks for your existing Weeny sign-in email twice. It sets the route private, sets `REV9_OWNER_EMAIL` and `REV9_TERMINAL_ORIGIN`, and builds from the current checkout. For a fresh deployment, set those two variables with `weeny env rev9-studio-terminal` after the initial private expose. Missing owner configuration blocks the app. Keep the original owner email stable. Changing it transfers access to the original Docker volume and SSH profiles. No first visitor can claim them. The former passphrase file is ignored and left untouched.
+
+1. Open Studio in a fresh tab and choose **Workspace → Terminal → Linux shell / SSH → Start shell**. There is no additional terminal password. Check your projects and confirm that your existing files are present.
+2. Grant individual app access with `weeny allow rev9-studio-terminal teammate@example.com`. Invite trusted people to the app only. Never reveal your Weeny credentials, relay token or server keys. Do not grant a server contributor role for app access.
+3. Test the invite in a different browser profile. Run two shells, create a different test file in each and confirm the other shell cannot see it. End one session and verify the other stays connected. Guests get an offline, non-root shell and a separate persistent volume. Only the owner can use the registered SSH profiles.
+4. The owner can opt members into paid Freestyle use by setting `REV9_FREESTYLE_USERS` to comma-separated invited email addresses with `weeny env`. Each authorized session has its own temporary VM and idle timer. Provider charges remain on the owner's account. Guests should enter their own model keys.
+
+**Trust boundary.** Leave the Node service on loopback behind Weeny's private HTTPS proxy. The proxy must strip client-supplied identity headers and set a single authenticated `X-Weeny-User` on both HTTP and WebSocket requests. Never expose the port directly or use a public route. Processes already running on the host can impersonate the proxy. Use a dedicated host without untrusted local accounts. A missing identity or an identity mismatch fails closed. Keep the terminal origin exact. The separate authenticated internal reader and the health check remain available to the deployment.
+
+**Storage.** The original owner retains existing IndexedDB, settings, session storage and Docker volume names. Other accounts get separate names. Browser workspaces stay on their own device and are not synchronized across devices. Everyone who uses the same browser profile can inspect its underlying local storage. Use separate OS or browser profiles on shared devices. Hosted builds suppress the Vite development key.
 
 ### Use the shell
 
-- Select **Start shell** to run Bash, Node, npm, Python, or Git. The shell is non-root in a disposable resource-limited container. Files in `/workspace` stay in a dedicated Docker volume across reconnects and app deployments.
-- **Copy workspace** sends eligible saved files into a new remote directory after confirmation. Rev9 filters recognized secrets first. Shell edits stay on Weeny, and the browser editor uses its own saved workspace.
-- Networking for the terminal is off by default. On an owner-only deployment running trusted code, set `REV9_TERMINAL_NETWORK=bridge` with `weeny env` to allow package downloads and other outbound requests. This does not change the browser sandbox or publish container ports.
-- **Disconnect** ends the shell and keeps its files. **Hide terminal** keeps the connection open. There is one active shell per app, with a 15-minute idle timeout and a one-hour session limit.
-
-The interactive terminal stays under manual control. Agent SSH commands use a separate approved connection.
+- Each account has one interactive shell at a time, up to four across the deployment. Input, commands, uploads and new sessions are bounded. The browser rechecks Weeny access every 30 seconds while connected. Sessions expire after one hour and idle shells close after 15 minutes. **End terminal session** closes your shell and cancels your commands. Sign out of Weeny separately before leaving a shared computer.
+- Docker is required for interactive Linux and **Copy workspace**. The browser editor, approved SSH profiles and Freestyle are independent of Docker. The copy tool imports filtered saved files into a new folder. Remote changes stay in the container volume.
+- Networking is off by default. The optional `REV9_TERMINAL_NETWORK=bridge` applies only to the owner's interactive container. The browser sandbox and guest shells stay offline. Individual files are limited to 512 MiB. Monitor aggregate host disk usage separately. Persistent volumes have no aggregate quota here. Docker containers share the host kernel. Keep app invitations limited to trusted teammates.
+- **Disconnect** ends the interactive shell. Hiding the terminal keeps it open until disconnect or expiry. The agent uses separate approved SSH commands.
 
 ## Freestyle sandbox for Code and Autopilot
 
@@ -208,11 +218,11 @@ For an existing private deployment, run these commands in Bash on the Weeny host
   printf '%s' "$key" > /data/rev9-studio-terminal/freestyle-key
   chmod 600 /data/rev9-studio-terminal/freestyle-key
   unset key
-  weeny deploy rev9-studio-terminal --build "npm ci && npm run build" -- node server/terminal/server.mjs
+  weeny deploy rev9-studio-terminal --from "$PWD" --build "npm ci && npm run build" -- node server/terminal/server.mjs
 )
 ```
 
-1. Refresh Studio, open **Workspace → Terminal → Linux shell / SSH**, unlock it and choose **Attach Freestyle to agent**. No interactive shell is required.
+1. Refresh Studio, open **Workspace → Terminal → Linux shell / SSH**, and choose **Attach Freestyle to agent**. No interactive shell is required.
 2. In Code or Autopilot, try “Use Freestyle to check that Linux is running with `test "$(uname -s)" = Linux && uname -s`. Send no files.” Review the command and any files before approving. Review output separately before sharing it with the model.
 3. Look for **Rev9 temporary sandbox** on the dashboard. The relay requests deletion 60 seconds after the last foreground command finishes, even if you leave the page. Starting another approved command during that minute resets the timer. A quiet foreground check stays active for up to 270 seconds. Background processes and chat activity do not keep the VM alive. Locking the terminal or canceling an active request triggers immediate cleanup. If the relay fails, the VM also has a rolling provider-side expiry. Freestyle processes expiry asynchronously.
 
@@ -220,11 +230,11 @@ One VM is reused per active attachment until idle. Each command runs in a fresh 
 
 ## Connect a system or a website
 
-Open **+ → Connect SSH server** or **+ → Connect browser tab**. The same controls are under **Workspace → Terminal**. Attach targets before sending a Code or Autopilot task. Attached targets appear above the prompt and are cleared when switching conversations or projects and on reload. Ask, Plan and delegated agents have no remote tools. The local Python and JavaScript sandboxes stay offline.
+As the owner, open **+ → Connect SSH server** or **+ → Connect browser tab**. The same controls are under **Workspace → Terminal**. Attach targets before sending a Code or Autopilot task. Attached targets appear above the prompt and are cleared when switching conversations or projects and on reload. Ask, Plan and delegated agents have no remote tools. The local Python and JavaScript sandboxes stay offline.
 
 ### Register an SSH system
 
-Use a private owner-only deployment. Rotate any terminal passphrase or relay token previously shared with others. The relay needs the OpenSSH client, ssh-keygen and Python 3. The remote machine needs a reachable SSH service with a dedicated, restricted non-root account. Agent commands run under its default shell. Linux, macOS and Windows have different shell commands and service managers.
+Only the owner can provision or use these targets. Rotate any relay token previously shared with others. The relay needs the OpenSSH client, ssh-keygen and Python 3. The remote machine needs a reachable SSH service with a dedicated, restricted non-root account. Agent commands run under its default shell. Linux, macOS and Windows have different shell commands and service managers.
 
 1. Obtain the server's **public host key** from its trusted console. On Linux, run `cat /etc/ssh/ssh_host_ed25519_key.pub`. Verify the host identity independently. Never send a private key or password to the model.
 2. Provision a target on the relay as the account running Studio. For the Weeny app in this guide, replace the example address, account and public key in the following command. Use a separate lowercase alias for each system.
@@ -236,7 +246,7 @@ weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs \
 ```
 
 3. Add the single printed **client public key** to the destination account's authorized_keys. Limit its permissions to the work required. The new private key stays in the relay's data directory. No private key upload is needed. Keep the directory outside the release, workspace and web root. An absolute `REV9_SSH_DIR` overrides the default `$WEENY_DATA_DIR/ssh-servers`.
-4. Refresh Studio, unlock **Linux shell / SSH**, select the server and choose **Start shell** to test interactively. Choose **Attach to agent** for model tools. Interactive input and shell history do not go to the model. The agent starts a fresh noninteractive session per command, independent of your current shell directory. No password or automatic sudo prompt is handled.
+4. Refresh Studio, open **Linux shell / SSH**, select the server and choose **Start shell** to test interactively. Choose **Attach to agent** for model tools. Interactive input and shell history do not go to the model. The agent starts a fresh noninteractive session per command, independent of your current shell directory. No password or automatic sudo prompt is handled.
 5. Start with a small task such as “Check the attached machine's OS and available disk space. Make no changes.” For an installation, ask for a preflight, backup and a final health check. Review the target, complete command, files and privilege requirements before approving. To revoke access, remove the client public key from the destination, end running sessions and move its alias directory outside the configured directory. Re-provision with a verified new host key if the server identity changes.
 
 A single command is limited to five minutes and 16 KiB of input. Output is bounded to 64 KiB and the model sees at most 14,000 characters after review. Stop, timeout or logout closes the local SSH process. Check the remote state before retrying because detached processes and completed actions can survive disconnection.

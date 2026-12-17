@@ -4,9 +4,9 @@ import { WebSocket, WebSocketServer } from 'ws'
 export const terminalRoute = '/api/remote-terminal'
 const cookie = '__Host-rev9-shell'
 const sessionMs = 60 * 60_000
+const recheckMs = 90_000
 const idleMs = 15 * 60_000
 const bufferLimit = 512_000
-const loginWindow = 60_000
 const suspiciousPath = /(^|\/)(?:\.env(?:\..*)?|\.git|node_modules|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|ed25519|ecdsa)|credentials\.json|[^/]+\.(?:key|pem|p12|pfx))(\/|$)/i
 
 export function validCopy(value) {
@@ -77,125 +77,149 @@ function readJson(req, limit) {
   })
 }
 
-// Accept only browsers signed into this app, at the exact configured origin.
-// The Weeny app should also be private. No proxy-supplied identity header alone
-// can grant terminal access.
 function httpsOrigin(origin) {
   try { return /^https:\/\/[^/?#]+$/.test(origin) && new URL(origin).origin === origin }
   catch { return false }
 }
 
-export function attachTerminal(server, { origin, password, runtime, ssh, freestyle, clock = Date.now }) {
-  const configured = httpsOrigin(origin) && typeof password === 'string' && password.length >= 24
-  const expected = configured ? sha(password) : null
+export function attachTerminal(server, { origin, identify, runtimeFor, ssh, cloudFor, clock = Date.now }) {
+  const configured = httpsOrigin(origin) && typeof identify === 'function'
   const sessions = new Map()
-  let attempts = []
-  let copyInProgress = false
-  let command
-  let closeActiveShell
+  const limits = new Map()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536, perMessageDeflate: false })
 
-  function authorized(req) {
-    const token = sessionToken(req)
-    const expiry = sessions.get(token)
-    if (expiry && expiry > clock()) return { token, expiry }
-    if (token) sessions.delete(token)
-    return null
+  function consume(id, name, maximum) {
+    const key = id + ':' + name
+    const now = clock()
+    let row = limits.get(key)
+    if (!row || row.until <= now) {
+      row = { until: now + 60_000, count: 0 }
+      limits.set(key, row)
+    }
+    return ++row.count <= maximum
   }
+
+  function end(session) {
+    if (!session || sessions.get(session.id) !== session) return
+    sessions.delete(session.id)
+    session.command?.abort()
+    session.copy?.abort()
+    session.closeShell?.(4001, 'Terminal session ended.')
+    void session.cloud?.close()
+  }
+  function live(session) {
+    return sessions.get(session.id) === session && session.expiry > clock()
+  }
+  function authorized(req, user) {
+    const session = user && sessions.get(user.id)
+    if (!session) return null
+    if (!live(session)) { end(session); return null }
+    const hash = sessionToken(req)
+    return hash && timingSafeEqual(Buffer.from(hash, 'hex'), session.hash) ? session : null
+  }
+  const sweep = setInterval(() => {
+    for (const session of sessions.values()) if (!live(session)) end(session)
+    for (const [key, row] of limits) if (row.until <= clock()) limits.delete(key)
+  }, 10000)
+  sweep.unref()
 
   async function route(req, res, pathname) {
     if (!pathname.startsWith(terminalRoute + '/')) return false
-    if (req.method === 'GET' && pathname === terminalRoute + '/status') {
-      const authenticated = configured && !!authorized(req)
-      json(res, 200, { enabled: configured, authenticated, ...(authenticated && freestyle && { freestyle: true }) })
-      return true
-    }
-    if (!configured) { json(res, 503, { error: 'Terminal is disabled on this deployment.' }); return true }
+    const user = configured && identify(req)
+    const session = authorized(req, user)
+    const reply = (code, data) => { json(res, code, data); return true }
+    const fail = (code, error) => reply(code, { error })
+    const info = current => ({
+      enabled: configured, authenticated: !!current,
+      ...(current && { freestyle: !!current.cloud, ssh: !!current.ssh }),
+    })
+    if (req.method === 'GET' && pathname === terminalRoute + '/status') return reply(200, info(session))
+    if (!configured) return fail(503, 'Terminal access is disabled.')
+    if (!user) return fail(401, 'Sign in through the private Weeny address.')
     if (req.method !== 'POST' || req.headers.origin !== origin ||
-        req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
-      json(res, 403, { error: 'This request must come from the terminal’s own HTTPS page.' })
-      return true
-    }
+        req.headers['x-rev9-account'] !== user.id ||
+        req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+      return fail(403, 'Account or origin mismatch. Reload Studio from the private Weeny address.')
+    const path = pathname.slice(terminalRoute.length)
+    if (!consume(user.id, 'requests', 90)) return fail(429, 'Too many terminal requests. Wait a minute.')
     try {
-      if (pathname === terminalRoute + '/login') {
-        attempts = attempts.filter(time => clock() - time < loginWindow)
-        if (attempts.length >= 8) { json(res, 429, { error: 'Too many attempts. Wait one minute.' }); return true }
-        attempts.push(clock())
-        const body = await readJson(req, 4096)
-        if (typeof body?.password !== 'string' || !timingSafeEqual(sha(body.password), expected)) {
-          json(res, 401, { error: 'The terminal passphrase is incorrect.' })
-          return true
-        }
-        attempts = []
-        sessions.clear()
-        command?.abort()
-        void freestyle?.close()
-        closeActiveShell?.(4001, 'Terminal session replaced.')
+      if (path === '/session') {
+        await readJson(req, 256)
+        const existing = authorized(req, user)
+        if (existing) return reply(200, info(existing))
+        if (!consume(user.id, 'sessions', 6)) return fail(429, 'Too many sessions. Wait a minute.')
+        end(sessions.get(user.id))
+        if (sessions.size >= 32) return fail(503, 'All terminal sessions are in use.')
         const token = randomBytes(32).toString('hex')
-        sessions.set(sha(token).toString('hex'), clock() + sessionMs)
+        const next = {
+          id: user.id, lastVerified: clock(), hash: sha(token), expiry: clock() + sessionMs,
+          runtime: runtimeFor(user.id), ssh: user.isOwner ? ssh : undefined,
+          cloud: user.cloud ? cloudFor?.() : undefined,
+        }
+        sessions.set(user.id, next)
         res.setHeader('Set-Cookie', cookieHeader(token, sessionMs / 1000))
-        json(res, 200, { authenticated: true, ...(freestyle && { freestyle: true }) })
+        return reply(200, info(next))
+      }
+      if (!session) return fail(401, 'Reopen the terminal to start a session.')
+      if (path === '/verify') {
+        session.lastVerified = clock()
+        return reply(200, info(session))
+      }
+      if (path === '/logout') {
+        end(session)
+        res.setHeader('Set-Cookie', cookieHeader('', 0))
+        return reply(200, { authenticated: false })
+      }
+      if (path === '/ssh/list') {
+        try { return reply(200, { targets: session.ssh?.list() ?? [] }) }
+        catch { return fail(503, 'Check the SSH target files and permissions on the relay.') }
+      }
+      const cloud = path === '/freestyle/run'
+      if (cloud || path === '/ssh/run') {
+        if (!(cloud ? session.cloud : session.ssh)) return fail(403, 'This account does not have access to that target.')
+        const body = await readJson(req, cloud ? 2_900_000 : 32768)
+        if (!live(session)) return fail(401, 'Session expired.')
+        if (cloud && (typeof body?.attachment !== 'string' || !/^[a-f0-9-]{36}$/.test(body.attachment) ||
+            !Array.isArray(body.files) || (body.files.length > 0 && !validCopy(body.files))))
+          return fail(400, 'Invalid sandbox attachment or files.')
+        if (session.command) return fail(409, 'Another command is running.')
+        if (!consume(user.id, 'commands', 20)) return fail(429, 'Too many commands. Wait a minute.')
+        const controller = new AbortController()
+        session.command = controller
+        const timeout = setTimeout(() => controller.abort(), Math.min(cloud ? 340000 : 300000, session.expiry - clock()))
+        res.once('close', () => controller.abort())
+        try {
+          const result = cloud
+            ? await session.cloud.run(body.attachment, body.command, body.files, controller.signal)
+            : await session.ssh.run(body.id, body.command, controller.signal)
+          controller.signal.throwIfAborted()
+          return reply(200, result)
+        } catch (error) {
+          if (!res.destroyed) return fail(502, controller.signal.aborted ? 'Command canceled.' :
+            cloud ? error.message : 'SSH unavailable or interrupted. Check the host state before retrying.')
+        } finally { clearTimeout(timeout); session.command = undefined }
         return true
       }
-      const session = authorized(req)
-      if (!session) { json(res, 401, { error: 'Unlock the terminal first.' }); return true }
-      if (pathname === terminalRoute + '/logout') {
-        sessions.delete(session.token)
-        command?.abort()
-        void freestyle?.close()
-        closeActiveShell?.(4001, 'Terminal locked.')
-        res.setHeader('Set-Cookie', cookieHeader('', 0))
-        json(res, 200, { authenticated: false })
-      } else if (ssh && pathname === terminalRoute + '/ssh/list') {
-        try { json(res, 200, { targets: ssh.list() }) }
-        catch { json(res, 503, { error: 'Check the SSH target files and permissions on the relay.' }) }
-      } else if (freestyle && pathname === terminalRoute + '/freestyle/run') {
-        const body = await readJson(req, 2_900_000)
-        if (authorized(req)?.token !== session.token) { json(res, 401, { error: 'Session expired.' }); return true }
-        if (typeof body?.attachment !== 'string' || !/^[a-f0-9-]{36}$/.test(body.attachment) ||
-            !Array.isArray(body.files) || (body.files.length > 0 && !validCopy(body.files))) {
-          json(res, 400, { error: 'Invalid sandbox attachment or files.' }); return true
-        }
-        if (command) { json(res, 409, { error: 'Another command is running.' }); return true }
+      if (path === '/workspace') {
+        if (session.copy) return fail(409, 'A workspace copy is running.')
+        if (!consume(user.id, 'copies', 6)) return fail(429, 'Too many copies. Wait a minute.')
         const controller = new AbortController()
-        command = controller
-        const timeout = setTimeout(() => controller.abort(), Math.min(340000, session.expiry - clock()))
+        session.copy = controller
         res.once('close', () => controller.abort())
-        try {
-          const result = await freestyle.run(session.token + ':' + body.attachment, body.command, body.files, controller.signal)
-          controller.signal.throwIfAborted()
-          json(res, 200, result)
-        } catch (error) {
-          if (!res.destroyed) json(res, 502, { error: controller.signal.aborted ? 'Sandbox command canceled.' : error.message })
-        } finally { clearTimeout(timeout); command = undefined }
-      } else if (ssh && pathname === terminalRoute + '/ssh/run') {
-        const body = await readJson(req, 32768)
-        if (authorized(req)?.token !== session.token) { json(res, 401, { error: 'Session expired.' }); return true }
-        if (command) { json(res, 409, { error: 'Another command is already running.' }); return true }
-        const controller = new AbortController()
-        command = controller
-        const timeout = setTimeout(() => controller.abort(), Math.min(300_000, session.expiry - clock()))
-        res.once('close', () => controller.abort())
-        try {
-          const result = await ssh.run(body.id, body.command, controller.signal)
-          controller.signal.throwIfAborted()
-          json(res, 200, result)
-        } catch {
-          if (!res.destroyed) json(res, 502, { error: 'SSH unavailable or interrupted. Check the host state before retrying.' })
-        } finally { clearTimeout(timeout); command = undefined }
-      } else if (pathname === terminalRoute + '/workspace') {
-        if (copyInProgress) { json(res, 409, { error: 'A workspace copy is running.' }); return true }
-        copyInProgress = true
         try {
           const files = (await readJson(req, 2_800_000))?.files
-          if (!sessions.has(session.token) || session.expiry <= clock()) { json(res, 401, { error: 'The session expired.' }); return true }
-          if (!validCopy(files)) { json(res, 400, { error: 'Invalid workspace paths or size.' }); return true }
-          try { json(res, 201, { directory: await runtime.copy(files) }) }
-          catch { json(res, 503, { error: 'Workspace copy failed. Check the Weeny runtime setup.' }) }
-        } finally { copyInProgress = false }
-      } else json(res, 404, { error: 'Terminal route not found.' })
-    } catch { json(res, 400, { error: 'The request was invalid or too large.' }) }
-    return true
+          if (!live(session)) return fail(401, 'Session expired.')
+          if (!validCopy(files)) return fail(400, 'Invalid workspace paths or size.')
+          const directory = await session.runtime.copy(files, controller.signal)
+          if (!res.destroyed && live(session)) return reply(201, { directory })
+          if (!res.destroyed) return fail(401, 'Session expired.')
+        } catch {
+          if (!res.destroyed) return fail(503, 'Workspace copy failed. Check the Weeny runtime setup.')
+        } finally { session.copy = undefined }
+        return true
+      }
+      return fail(404, 'Terminal route not found.')
+    } catch { return fail(400, 'The request was invalid or too large.') }
   }
 
   function reject(socket, status, reason) {
@@ -204,25 +228,29 @@ export function attachTerminal(server, { origin, password, runtime, ssh, freesty
 
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
-    const session = authorized(req)
-    const id = ssh && /^\/api\/remote-terminal\/ssh\/([a-f0-9]{64})$/.exec(req.url)?.[1]
-    if (!configured || (!id && req.url !== terminalRoute + '/socket') || req.headers.origin !== origin || !session)
+    const session = authorized(req, configured && identify(req))
+    const id = session?.ssh && /^\/api\/remote-terminal\/ssh\/([a-f0-9]{64})$/.exec(req.url)?.[1]
+    if (!configured || (!id && req.url !== terminalRoute + '/socket') || req.headers.origin !== origin || !session ||
+        req.headers['sec-websocket-protocol'] !== 'rev9-' + session.id)
       return reject(socket, 403, 'Forbidden')
-    if (wss.clients.size) return reject(socket, 409, 'Terminal Already Open')
+    if (!consume(session.id, 'starts', 8)) return reject(socket, 429, 'Too Many Requests')
+    if (wss.clients.size >= 4) return reject(socket, 503, 'All Shells Busy')
+    if (session.closeShell) return reject(socket, 409, 'Terminal Already Open')
     wss.handleUpgrade(req, socket, head, ws => start(ws, session, id))
   })
 
   function start(ws, session, id) {
     let shell
-    try { shell = id ? ssh.start(id) : runtime.start() } catch { ws.close(1011, 'Shell could not start.'); return }
+    try { shell = id ? session.ssh.start(id) : session.runtime.start() } catch { ws.close(1011, 'Shell could not start.'); return }
     const child = shell.process
     const report = (type, message) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, message })) }
     let lastInput = clock()
     let alive = true
     let cleaned = false
-    closeActiveShell = close
+    session.lastVerified = clock()
+    session.closeShell = close
     const watchdog = setInterval(() => {
-      if (!sessions.has(session.token) || session.expiry <= clock()) return close(4001, 'Terminal session expired.')
+      if (!live(session) || clock() - session.lastVerified >= recheckMs) return close(4001, 'Terminal session expired.')
       if (clock() - lastInput >= idleMs) return close(4000, 'Terminal idle for 15 minutes.')
       if (!alive) { cleanup(); ws.terminate(); return }
       alive = false
@@ -233,7 +261,7 @@ export function attachTerminal(server, { origin, password, runtime, ssh, freesty
       if (cleaned) return
       cleaned = true
       clearInterval(watchdog)
-      if (closeActiveShell === close) closeActiveShell = undefined
+      if (session.closeShell === close) session.closeShell = undefined
       shell.stop()
     }
     function close(code, reason) {
@@ -242,9 +270,10 @@ export function attachTerminal(server, { origin, password, runtime, ssh, freesty
     }
     ws.on('pong', () => { alive = true })
     ws.on('message', (bytes, isBinary) => {
+      if (cleaned) return
       const message = !isBinary && parseControl(bytes.toString('utf8'))
       if (!message) return close(1008, 'Invalid terminal input.')
-      if (!sessions.has(session.token) || session.expiry <= clock()) return close(4001, 'Terminal session expired.')
+      if (!live(session) || clock() - session.lastVerified >= recheckMs) return close(4001, 'Terminal session expired.')
       if (message.type === 'input') lastInput = clock()
       if (child.stdin.writableLength > bufferLimit) return close(1008, 'Terminal input was too fast.')
       if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n')
@@ -259,14 +288,15 @@ export function attachTerminal(server, { origin, password, runtime, ssh, freesty
     child.stdin.on('error', () => close(1011, 'Shell input closed.'))
     child.stderr.resume()
     child.stdout.on('data', data => {
-      if (ws.readyState !== WebSocket.OPEN) return
+      if (cleaned || ws.readyState !== WebSocket.OPEN) return
       if (ws.bufferedAmount > bufferLimit) return close(1008, 'Terminal output was too fast.')
       ws.send(data, { binary: true })
     })
   }
 
   server.once('close', () => {
-    command?.abort()
+    clearInterval(sweep)
+    for (const session of sessions.values()) end(session)
     for (const client of wss.clients) client.terminate()
     wss.close()
   })

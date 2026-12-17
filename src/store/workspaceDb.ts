@@ -1,10 +1,11 @@
+import { accountKey } from './storage.ts'
 import { validUsageLedger } from '../usage/ledger'
 import { validGitHubSource } from '../github/repository'
 import { latestTasks } from '../workspace/checkpoints'
 import { emptyWorkspace, FIRST_PROJECT, projectName, type ProjectChange, type ProjectDirectory, type ProjectHistory } from './projectTypes'
 import type { Workspace } from './types'
 
-export const WORKSPACE_DATABASE = 'rev9-studio-workspace'
+export const WORKSPACE_DATABASE = accountKey('rev9-studio-workspace')
 const table = 'workspace'
 const catalog = 'projects'
 const historyKey = (id: string) => ['history', id]

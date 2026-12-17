@@ -1,3 +1,4 @@
+import { weenyIdentity } from '../server/terminal/identity.mjs'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { once } from 'node:events'
@@ -111,22 +112,22 @@ test('remote changes invalidate verification independently of local passing chec
 
 test('relay enforces login, exact HTTPS origin and cancellation on logout', async t => {
   const origin = 'https://studio.example'
-  const password = 'fixture-password-1234567890'
+  const identify = weenyIdentity('owner@example.org')
   const server = createServer((req, res) => adapter.route(req, res, req.url))
   const { promise, resolve } = Promise.withResolvers()
-  const adapter = attachTerminal(server, { origin, password, ssh: {
+  const adapter = attachTerminal(server, { origin, identify, runtimeFor: () => ({}), ssh: {
     list: () => [ssh],
     run: async (_, __, signal) => { resolve(); await once(signal, 'abort'); throw Error('cancel') },
   } })
   server.listen(0, '127.0.0.1')
   t.after(() => server.close())
   await once(server, 'listening')
-  const headers = { Origin: origin, 'Content-Type': 'application/json' }
+  const headers = { Origin: origin, 'X-Weeny-User': 'owner@example.org', 'X-Rev9-Account': 'owner', 'Content-Type': 'application/json' }
   const post = (path, body = {}, hdrs = headers) => fetch('http://127.0.0.1:' + server.address().port + terminalRoute + path, {
     method: 'POST', headers: hdrs, body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
   })
   assert.equal((await post('/ssh/list')).status, 401)
-  const login = await post('/login', { password })
+  const login = await post('/session', {})
   headers.Cookie = login.headers.get('set-cookie').split(';')[0]
   assert.equal((await post('/ssh/run', {}, { ...headers, Origin: 'null' })).status, 403)
   assert.deepEqual(await (await post('/ssh/list')).json(), { targets: [ssh] })

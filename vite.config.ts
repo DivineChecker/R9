@@ -90,6 +90,8 @@ const hostedBuild: Plugin = {
   },
 }
 export default defineConfig(({ mode }) => ({
+  // A shared build must never ship an operator's provider credential.
+  define: mode === 'hosted' ? { 'import.meta.env.VITE_ANTHROPIC_API_KEY': '""' } : {},
   build: { outDir: 'dist/client' },
   plugins: [react(), tailwindcss(), pythonAssets, apiRoute, ...(mode === 'hosted' ? [hostedBuild] : [])],
 }))

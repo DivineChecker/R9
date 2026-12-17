@@ -3,7 +3,7 @@ import type { AgentStatus } from '../agent/team/types'
 import { create } from 'zustand'
 import { defaultLimits, emptyUsage, type Limits, type Usage } from '../agent/budget'
 import { FIRST_PROJECT } from './projectTypes'
-import { getSaved, setSaved } from './storage'
+import { accountKey, getSaved, setSaved } from './storage'
 
 const key = 'rev9-studio-autopilot-v1'
 export type RunConfig = { limits: Limits; spendLimit?: number; maxAgents?: number; allowDelete: boolean; allowWikipedia: boolean }
@@ -47,7 +47,7 @@ export function activateAutopilot(id: string) {
 export function forgetAutopilot(id: string) {
   try {
     if (id === FIRST_PROJECT) setSaved(key, { ...globalSettings(), run: null })
-    else localStorage.removeItem(runKey(id))
+    else localStorage.removeItem(accountKey(runKey(id)))
   } catch { /* The removed project's ID won't be reused. */ }
 }
 

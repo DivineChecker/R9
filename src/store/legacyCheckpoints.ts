@@ -1,6 +1,7 @@
+import { accountKey } from './storage.ts'
 import type { ProjectHistory } from './projectTypes'
 
-const database = 'rev9-studio-checkpoints-v1'
+const database = accountKey('rev9-studio-checkpoints-v1')
 const table = 'tasks'
 const drafts = 'autopilot-baseline'
 
