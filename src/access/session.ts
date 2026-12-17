@@ -5,26 +5,45 @@ import { redact } from '../workspace/exports'
 import { startExecution, terminal, useWorkspace } from '../store/state'
 import type { Approval, ToolBlock } from '../agent/types'
 
-export type Server = { alias: string; user: string; host: string; port: number; id: string; publicKey: string }
+export type Server = { temporary?: boolean; alias: string; user: string; host: string; port: number; id: string; publicKey: string }
 export type Tab = { id: string; origin: string }
 type Control = { ref: number; label: string; kind: string; options?: string[] }
 type Page = { snapshot: string; title: string; text: string; controls: Control[] }
 export const useAccess = create<{ ssh?: Server; tab?: Tab; freestyle?: string }>(() => ({}))
 export const serverName = (s: Server) => s.alias + ' · ' + s.user + '@' + s.host + ':' + s.port
 
-export function sshRequest<T>(path: 'list' | 'run', body: object, signal?: AbortSignal) {
+export function sshRequest<T>(path: 'list' | 'run' | 'probe' | 'connect' | 'disconnect', body: object, signal?: AbortSignal) {
   return remoteRequest<T>('/ssh/' + path, body, signal)
 }
-async function remoteRequest<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
+export async function remoteRequest<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
   const res = await fetch(terminalBase + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Rev9-Account': account }, body: JSON.stringify(body),
-    signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+    signal, keepalive: path === '/ssh/disconnect', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
   })
   if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Weeny deployment to run remote commands.')
   const data = await res.json()
+  if ((res.status === 410 || res.status === 401) && path === '/ssh/run' && 'id' in body && body.id === useAccess.getState().ssh?.id)
+    detachTemporary()
   if (!res.ok) throw Error(data?.error || 'Remote request failed.')
   return data
 }
+
+export const sshApproval: Approval = { kind: 'ssh', title: 'Connect SSH server', description: '', detail: '', confirm: 'Connect' }
+
+export function needsSSH(task: string) {
+  if (/^\s*(how|what|why|explain|show me how|write (a |an )?(guide|script)|do not|don't)\b/i.test(task)) return false
+  return /\b(vps|ssh|remote server)\b/i.test(task) &&
+    /\b(install|deploy|set ?up|configure|connect|log ?in|restart|upgrade|check|run|ssh (into|to))\b/i.test(task)
+}
+
+export function detachTemporary() {
+  if (useAccess.getState().ssh?.temporary) useAccess.setState({ ssh: undefined })
+}
+useAccess.subscribe(({ ssh }, prev) => {
+  if (prev.ssh?.temporary && prev.ssh.id !== ssh?.id)
+    void sshRequest('disconnect', { id: prev.ssh.id }).catch(() => {})
+})
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', detachTemporary)
 
 export function tabRequest<T>(request: object, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -62,7 +81,9 @@ export function isCheck(call: ToolBlock) {
 }
 
 export function createAccessSession(signal: AbortSignal, keys: string[], io = { sshRequest, tabRequest, remoteRequest }) {
-  const { ssh, tab, freestyle } = useAccess.getState()
+  const { tab, freestyle } = useAccess.getState()
+  let ssh = useAccess.getState().ssh
+  let requested = false
   let page: Page | undefined
   const clean = (value: string) => redact(value, keys).replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
   function plain(value: unknown, size: number) {
@@ -115,13 +136,20 @@ export function createAccessSession(signal: AbortSignal, keys: string[], io = { 
         return { text: JSON.stringify({ exit: code, untrustedOutput: safe, truncated: output.length > 14000 }), error: code !== 0 }
       } finally { unsub() }
     }
-    if (call.name === 'runSSH') {
-      if (!ssh || ssh !== useAccess.getState().ssh) throw Error('Attach a server in Terminal → Linux shell before starting a task.')
+    if (call.name === 'requestSSH' || call.name === 'runSSH') {
+      if (!ssh && account === 'owner' && !requested) {
+        requested = true
+        await confirm(sshApproval)
+        signal.throwIfAborted()
+        ssh = useAccess.getState().ssh
+      }
+      if (!ssh || ssh !== useAccess.getState().ssh) throw Error('SSH is disconnected. Respect the user’s choice and do not request credentials in chat.')
+      if (call.name === 'requestSSH') return { text: 'SSH attached. Use runSSH to inspect the system.', error: false }
       const command = plain(input.command, 12000)
-      const label = serverName(ssh)
+      const label = ssh.temporary ? ssh.alias : serverName(ssh)
       const check = isCheck(call)
       await confirm({ title: check ? 'Run SSH verification?' : 'Run remote command?', confirm: 'Run on ' + ssh.alias,
-        description: 'Main agent · ' + label + '. Runs outside the sandbox. Review the entire command. Workspace Revert cannot undo it.',
+        description: 'Main agent · ' + serverName(ssh) + '. Runs outside the sandbox. Review the entire command. Workspace Revert cannot undo it.',
         detail: command, danger: true })
       signal.throwIfAborted()
       if (ssh !== useAccess.getState().ssh) throw Error('Server disconnected.')

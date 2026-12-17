@@ -1,3 +1,4 @@
+import { LoginError, makeTemporarySSH } from './temporary-ssh.mjs'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 
@@ -103,6 +104,7 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
     if (!session || sessions.get(session.id) !== session) return
     sessions.delete(session.id)
     session.command?.abort()
+    session.temporary?.close()
     session.copy?.abort()
     session.closeShell?.(4001, 'Terminal session ended.')
     void session.cloud?.close()
@@ -154,6 +156,7 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
         const next = {
           id: user.id, lastVerified: clock(), hash: sha(token), expiry: clock() + sessionMs,
           runtime: runtimeFor(user.id), ssh: user.isOwner ? ssh : undefined,
+          temporary: user.isOwner && ssh ? makeTemporarySSH() : undefined,
           cloud: user.cloud ? cloudFor?.() : undefined,
         }
         sessions.set(user.id, next)
@@ -169,6 +172,35 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
         end(session)
         res.setHeader('Set-Cookie', cookieHeader('', 0))
         return reply(200, { authenticated: false })
+      }
+      if (['/ssh/probe', '/ssh/connect', '/ssh/disconnect'].includes(path)) {
+        if (!user.isOwner || !session.temporary) return fail(403, 'Only the owner can connect SSH systems.')
+        const body = await readJson(req, 4096)
+        if (!live(session)) return fail(401, 'Session expired.')
+        if (path === '/ssh/disconnect') {
+          if (typeof body.id !== 'string') return fail(400, 'Missing SSH session.')
+          session.temporary.close(body.id)
+          return reply(200, { disconnected: true })
+        }
+        if (session.command) return fail(409, 'Finish the current command first.')
+        if (!consume(user.id, path, 5)) return fail(429, 'Too many SSH attempts. Wait a minute.')
+        const controller = new AbortController()
+        session.command = controller
+        const timeout = setTimeout(() => controller.abort(), Math.min(15000, session.expiry - clock()))
+        res.once('close', () => controller.abort())
+        try {
+          const result = path === '/ssh/probe'
+            ? await session.temporary.probe(body, controller.signal)
+            : await session.temporary.connect(body, controller.signal)
+          if (!live(session) || controller.signal.aborted) {
+            session.temporary.close()
+            return fail(401, 'Session expired.')
+          }
+          return reply(200, result)
+        } catch (error) {
+          if (!res.destroyed) return fail(400, error instanceof LoginError ? error.message : 'SSH connection failed.')
+        } finally { clearTimeout(timeout); session.command = undefined }
+        return true
       }
       if (path === '/ssh/list') {
         try { return reply(200, { targets: session.ssh?.list() ?? [] }) }
@@ -191,10 +223,13 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
         try {
           const result = cloud
             ? await session.cloud.run(body.attachment, body.command, body.files, controller.signal)
-            : await session.ssh.run(body.id, body.command, controller.signal)
+            : typeof body.id === 'string' && body.id.startsWith('temp-')
+              ? await session.temporary.run(body.id, body.command, controller.signal)
+              : await session.ssh.run(body.id, body.command, controller.signal)
           controller.signal.throwIfAborted()
           return reply(200, result)
         } catch (error) {
+          if (!res.destroyed && error instanceof LoginError) return fail(410, error.message)
           if (!res.destroyed) return fail(502, controller.signal.aborted ? 'Command canceled.' :
             cloud ? error.message : 'SSH unavailable or interrupted. Check the host state before retrying.')
         } finally { clearTimeout(timeout); session.command = undefined }

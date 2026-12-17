@@ -232,6 +232,17 @@ One VM is reused per active attachment until idle. Each command runs in a fresh 
 
 As the owner, open **+ → Connect SSH server** or **+ → Connect browser tab**. The same controls are under **Workspace → Terminal**. Attach targets before sending a Code or Autopilot task. Attached targets appear above the prompt and are cleared when switching conversations or projects and on reload. Ask, Plan and delegated agents have no remote tools. The local Python and JavaScript sandboxes stay offline.
 
+### Sign in to a VPS for one task
+
+On the private HTTPS deployment, the owner can send a Code or Autopilot request such as “Install opencode on my VPS”. Clear VPS action requests open **Connect SSH server** before the model starts. The main agent can also open it during a task with the argument-free requestSSH tool. You can open it yourself from **+ → Connect SSH server** or **Linux shell / SSH → SSH sign-in for agent**.
+
+1. Enter a public hostname or IP, SSH port and dedicated non-root username. Choose **Check server**. For an existing key profile choose **Use a saved SSH key** instead.
+2. Compare the SHA256 fingerprint with the corresponding SSH host key from the VPS provider’s trusted console. For an Ed25519 key on Linux use \`ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub\`. Cancel on any mismatch. The check expires after two minutes.
+3. Confirm the match, then enter your password in the dialog only. Use a trusted deployment. The relay receives it over HTTPS and uses it for one SSH authentication against the same IP and host key. Rev9 keeps the connection in memory and does not save the password or put the fields into model requests. For systems requiring keys or MFA, keep those protections and use the existing key profile flow where permitted.
+4. Review each command and its output separately. A command can print private data, including your account name or host. Decline sharing sensitive results. This temporary connection is for agent commands, with a fresh shell per command. Detach via the chip above the composer. It closes on task end, stop, pause, logout or after ten minutes idle. Reattach when resuming. A disconnected remote process may continue running.
+
+The relay pins \`ssh2\` at 1.17.0 to verify the host before password authentication and reuse one authenticated transport without writing passwords to a file or passing them through shell arguments. Guest accounts cannot access SSH.
+
 ### Register an SSH system
 
 Only the owner can provision or use these targets. Rotate any relay token previously shared with others. The relay needs the OpenSSH client, ssh-keygen and Python 3. The remote machine needs a reachable SSH service with a dedicated, restricted non-root account. Agent commands run under its default shell. Linux, macOS and Windows have different shell commands and service managers.

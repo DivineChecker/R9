@@ -1,4 +1,5 @@
 import { account } from '../store/storage'
+import { SSHLogin } from './SSHLogin'
 import { useAccess } from '../access/session'
 import {
   Activity,
@@ -121,7 +122,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [chatsOpen, setChatsOpen] = useState(true)
   const [search, setSearch] = useState<string | null>(null)
-  const [popup, setPopup] = useState<'add' | 'files' | 'mode' | 'activity' | 'skills' | 'preferences' | null>(null)
+  const [popup, setPopup] = useState<'ssh' | 'add' | 'files' | 'mode' | 'activity' | 'skills' | 'preferences' | null>(null)
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
@@ -303,7 +304,8 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
           </button>
           {popup === 'add' && <div id="composer-add-menu" className="workspace-menu">
             <button type="button" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={16} />Skills</button>
-            {(['shell', 'browser'] as const).map(view => <button type="button" key={view} onClick={() => {
+            {(['shell', 'browser'] as const).map(view => <button type="button" key={view} disabled={view === 'shell' && account === 'owner' && !!job} onClick={() => {
+              if (view === 'shell' && account === 'owner') { setPopup('ssh'); return }
               setPopup(null); setWorkspaceTab('terminal'); setTerminalView(view); setWorkspaceOpen(true)
               if (window.innerWidth <= 800) setSidebar(false)
             }}>{view === 'shell' ? <><Server size={16} />{account && account !== 'owner' ? 'Open Linux terminal' : 'Connect SSH server'}</> : <><Globe size={16} />Connect browser tab</>}</button>)}
@@ -448,6 +450,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     <ImportWorkspace open={!!importOpen} asProject={importOpen === 'project'}
       setOpen={value => setImportOpen(current => value ? current ?? 'files' : null)} busy={Boolean(job)} notify={notify}
       reveal={() => { setProjectsOpen(true); if (window.innerWidth > 800) setSidebar(true) }} />
+    {popup === 'ssh' && <SSHLogin resolve={() => setPopup(null)} />}
     {renaming && <Modal title="Rename chat" close={() => setRenaming(null)}>
       <form onSubmit={confirmRename}>
         <label className="form-label">Chat name

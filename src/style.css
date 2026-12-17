@@ -1097,3 +1097,15 @@ kbd { font: inherit; }
 .access-ssh summary { cursor: pointer; }
 .access-ssh p { margin: 6px 0; }
 .access-ssh code { user-select: all; }
+
+.ssh-login { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+.ssh-privacy { display: flex; gap: 10px; align-items: flex-start; color: #cfcec9; margin: 4px 0 14px; }
+.ssh-privacy svg { color: #ed986e; flex: none; margin-top: 2px; }
+.ssh-address { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 12px; }
+.ssh-login .ssh-address .form-label { margin-bottom: 0; }
+.ssh-login input { font: inherit; min-width: 0; }
+.ssh-login input[type=checkbox] { accent-color: #ed986e; }
+.ssh-login details button { display: flex; gap: 6px; align-items: center; width: 100%; white-space: normal; text-align: left; margin-top: 8px; }
+.ssh-identity { display: grid; gap: 6px; padding: 14px; border: 1px solid #484844; border-radius: 10px; background: #20201e; }
+.ssh-identity span { font-size: 12px; color: #b5b4af; }
+.ssh-identity code { font: 13px/1.5 monospace; color: #f2b292; user-select: all; }

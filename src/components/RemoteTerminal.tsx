@@ -1,3 +1,4 @@
+import { SSHLogin } from './SSHLogin'
 import { serverName, sshRequest, useAccess, type Server } from '../access/session'
 import { ExternalLink, FolderUp, LogOut, Terminal as TerminalIcon, X } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
@@ -32,7 +33,8 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
   const [cloudEnabled, setCloudEnabled] = useState(false)
   const attached = useAccess(state => state.ssh)
   const [servers, setServers] = useState<Server[]>([])
-  const [selected, select] = useState(attached?.id ?? '')
+  const [login, setLogin] = useState(false)
+  const [selected, select] = useState(attached?.temporary ? '' : attached?.id ?? '')
   const server = servers.find(s => s.id === selected)
   const [address, setAddress] = useState(() => getSaved(terminalUrlStorage, ''))
   const [savedAddress, setSavedAddress] = useState(() => {
@@ -313,6 +315,11 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
           <p>On the relay, run this from the Rev9 checkout using the target’s verified public SSH host key. Add the printed client public key to the remote user’s authorized_keys and refresh Studio.</p>
           <code>weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs /data/rev9-studio-terminal/ssh-servers my-server HOST USER 22 "ssh-ed25519 HOST_PUBLIC_KEY"</code>
         </details>}
+        {sshEnabled && <button type="button" className="cp-action" disabled={busy && !attached?.temporary}
+          onClick={() => attached?.temporary ? useAccess.setState({ ssh: undefined }) : setLogin(true)}>
+          {attached?.temporary ? 'Detach temporary VPS' : 'SSH sign-in for agent'}
+        </button>}
+        {login && <SSHLogin resolve={() => setLogin(false)} />}
         {cloudEnabled && <div className="access-buttons">
           <button type="button" className="cp-action" aria-pressed={!!freestyle} disabled={!freestyle && busy}
             onClick={() => useAccess.setState({ freestyle: freestyle ? undefined : crypto.randomUUID() })}>

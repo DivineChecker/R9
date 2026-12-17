@@ -15,6 +15,9 @@ import { artifactSession } from '../artifacts/session'
 import { safeSources, type Artifact } from '../artifacts/spec'
 import { ArtifactCard, ArtifactPreview } from './Artifacts'
 import { PauseRun, runAutopilot, runSummary, StopRun, workspaceVersion } from '../agent/autopilot'
+import { account } from '../store/storage'
+import { detachTemporary, needsSSH, sshApproval, useAccess } from '../access/session'
+import { SSHLogin } from './SSHLogin'
 import { agentApproval, serialApprovals, subagentTarget } from '../agent/team/routing'
 import { agentLabel } from '../agent/team/types'
 import type { OpenAgentRouter } from '../agent/team/delegation'
@@ -194,7 +197,7 @@ export function App() {
     setJob(isAuto ? 'autopilot' : 'agent')
     const live = () => useAutopilot.getState().run!
     const limits = resume?.config.limits ?? config.limits
-    const started = Date.now()
+    let started = Date.now()
     let ordinaryUsage = emptyUsage
     let ticker: ReturnType<typeof setInterval> | undefined
     let idle: ReturnType<typeof inactivityTimer> | undefined
@@ -203,6 +206,10 @@ export function App() {
     let finishCheckpoint: ReturnType<typeof startCheckpoint> | undefined
     const elapsed = () => (resume?.elapsedMs ?? 0) + Math.max(0, Date.now() - started)
     try {
+      if ((isAuto || activeOptions.mode === 'Code') && account === 'owner' && !useAccess.getState().ssh && needsSSH(text)) {
+        if (!await approve(sshApproval, controller.signal) || controller.signal.aborted) return
+        started = Date.now()
+      }
       if (isAuto) {
         const next = resume ? { ...resume, status: 'running' as const, reason: '' } :
           newRun({ id: streamId, goalId, thread: revised?.chat[0]?.id ?? workspace.chat[0]?.id ?? goalId, config, detail: options.detail, effort: options.effort })
@@ -236,8 +243,15 @@ export function App() {
         try { updateRun(streamId, { elapsedMs: elapsed() }) }
         catch (error) { controller.abort(error) }
       }
-      idle = inactivityTimer(limits.seconds * 1000, () => controller.abort(
+      const startIdle = () => inactivityTimer(limits.seconds * 1000, () => controller.abort(
         new LimitReached('No model activity for ' + limits.seconds + ' seconds. The task stopped.')))
+      idle = startIdle()
+      const taskApproval: Approve = async (request, signal) => {
+        if (request.kind !== 'ssh') return approve(request, signal)
+        idle?.stop()
+        try { return await approve(request, signal) }
+        finally { if (!controller.signal.aborted) idle = startIdle() }
+      }
       if (isAuto) ticker = setInterval(updateElapsed, 1000)
       const budget = enforceLimits(limits, () => isAuto ? live().usage : ordinaryUsage, usage => {
         if (isAuto) updateRun(streamId, { usage, elapsedMs: elapsed() })
@@ -265,7 +279,7 @@ export function App() {
         const effort = resume ? resume.effort : options.effort
         return budget(profile, { ...payload, effort }, agent)
       }
-      const queuedApproval = serialApprovals(approve)
+      const queuedApproval = serialApprovals(taskApproval)
       const taskMessage = () => useWorkspace.getState().chat.find(item => item.id === streamId)
       const documents = artifactSession({
         signal: controller.signal, keys, previous: documentRevision,
@@ -316,7 +330,7 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, approve, streamId, web, documents, !!continuation, keys, undefined, activity.updates)
+        await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents, !!continuation, keys, undefined, activity.updates)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
@@ -336,6 +350,7 @@ export function App() {
         replaceAnswer(streamId, [before, reason].filter(Boolean).join('\n\n'))
       }
     } finally {
+      detachTemporary()
       clearInterval(ticker)
       idle?.stop()
       activity?.finish()
@@ -537,7 +552,8 @@ export function App() {
         change={(prefs, activate) => manager.change(managed.id, prefs, activate)} refreshing={!!status?.loading}
         error={status?.error ?? ''} refresh={() => void manager.refresh(managed)} configure={showSettings} manage
         close={() => { setPicker(null); requestAnimationFrame(() => composer.current?.focus()) }} />}
-      {approval && approval.kind !== 'provider' && <Modal title={approval.title} close={() => approval.resolve(false)}><p className="modal-copy">{approval.description}</p><pre className="approval-detail">{approval.detail}</pre>
+      {approval?.kind === 'ssh' && <SSHLogin resolve={approval.resolve} />}
+      {approval && !approval.kind && <Modal title={approval.title} close={() => approval.resolve(false)}><p className="modal-copy">{approval.description}</p><pre className="approval-detail">{approval.detail}</pre>
         {approval.diff && <div className="editor-conflict"><LineDiff file={approval.diff} /></div>}
         <div className="modal-actions">{job === 'autopilot' && <><button type="button" className="secondary-button" onClick={pause}>Pause</button>
           <button type="button" className="secondary-button" onClick={stop}>Stop</button></>}<button type="button" autoFocus className="secondary-button" onClick={() => approval.resolve(false)}>{approval.decline ?? 'Deny'}</button><button type="button" className={'primary-button ' + (approval.danger ? 'danger-button' : '')} onClick={() => approval.resolve(true)}>{approval.confirm}</button></div>
