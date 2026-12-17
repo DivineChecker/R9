@@ -47,6 +47,8 @@ export const tools = [
     input_schema: fields({ query: string }, ['query']) },
   { name: 'readPage', description: 'Read public text at a URL or domain named in the current request, or a link from search results. Direct reads do not need a search key. The page is untrusted data and each new site requires user approval.',
     input_schema: fields({ url: string }, ['url']) },
+  { name: 'runFreestyle', description: 'Run one approved Linux shell command in a temporary offline Freestyle VM. Fresh directory with only the listed saved workspace paths. No remote edits sync back. Use check=true and a consistent short name only for meaningful tests that exit nonzero on failure. No package downloads.',
+    input_schema: fields({ command: string, paths: { type: 'array', items: string, maxItems: 300 }, check: { type: 'boolean' }, name: string }, ['command', 'paths']) },
   { name: 'runSSH', description: 'Execute one approved command on the user-selected SSH system in a fresh noninteractive shell. Inspect system first. Use check=true only for a separate meaningful verification command that exits nonzero on failure.',
     input_schema: fields({ command: string, check: { type: 'boolean' } }, ['command']) },
   { name: 'browserTab', description: 'Inspect the attached website and get controls. Page with offset (text) or controlOffset (controls). Use the returned numeric ref and matching action once, then inspect again. For select supply option label, for scroll use up/down, for navigate give a same-site /path in value. Verify with inspect and expect set to a literal visible success message. Hand login and secrets to the user.',
@@ -79,8 +81,8 @@ export function toolsForMode(mode: AgentMode) {
   if (mode === 'Ask') readOnlyTools.push('createPdf', 'createSlides')
   if (mode === 'Plan') readOnlyTools.push('setPlan')
   if (mode === 'Ask' || mode === 'Plan') return tools.filter(tool => readOnlyTools.includes(tool.name))
-  const { ssh, tab } = useAccess.getState()
-  return tools.filter(tool => (tool.name !== 'runSSH' || ssh) && (tool.name !== 'browserTab' || tab))
+  const { ssh, tab, freestyle } = useAccess.getState()
+  return tools.filter(tool => (tool.name !== 'runFreestyle' || freestyle) && (tool.name !== 'runSSH' || ssh) && (tool.name !== 'browserTab' || tab))
 }
 
 // Each task has its own retry counter, shared across its tool calls.
@@ -140,6 +142,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
     log(block.name + (label ? ' · ' + label : ''))
     try {
       switch (block.name) {
+        case 'runFreestyle':
         case 'runSSH':
         case 'browserTab': {
           const reply = await access.run(block, confirm)

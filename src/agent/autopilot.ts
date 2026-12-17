@@ -125,7 +125,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       update({ steps: steps.map((step, i) => i === index ? { ...step, status } : step) })
       return result('Step updated.')
     }
-    if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck'].includes(call.name))
+    if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck', 'runFreestyle'].includes(call.name))
       return result('Publish a plan with setPlan before edits or sandbox execution.', true)
     if (team && (call.name === 'mergeAgentChanges' || call.name === 'readAgentChange')) return team.review(call)
     if (remoteNames.includes(call.name)) {
@@ -141,12 +141,21 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       return response
     }
     execution = undefined
+    const cloudCheck = call.name === 'runFreestyle' && call.input.check === true
     const check = call.name === 'runCheck'
     let name = ''
     let version = ''
+    if (cloudCheck) {
+      const label = clean(textParam(call.input, 'name', 80)).trim()
+      if (!label) return result('Give the Freestyle check a short name.', true)
+      name = 'Freestyle · ' + label
+      if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
+        return result('Use an existing check name. This run already has 12 named checks.', true)
+      version = await workspaceVersion()
+    }
     if (check) {
       name = clean(textParam(call.input, 'name', 100)).trim()
-      if (!name || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
+      if (!name || name.startsWith('Freestyle · ') || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
         return result('Provide a check name and Python or JavaScript.', true)
       if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
         return result('Use an existing check name. This run already has 12 named checks.', true)
@@ -158,6 +167,11 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     if (['editFile', 'writeFile', 'createFile', 'deleteFile'].includes(call.name))
       verifier.recordEdit(String(call.input.path), response.is_error ? response.content : undefined)
     const observed = execution as RunResult | undefined
+    if (cloudCheck) {
+      const ok = !response.is_error
+      const detail = ok ? 'Approved check exited 0.' : 'Check failed or was not approved.'
+      update({ checks: [...get().checks.filter(item => item.name !== name), { name, ok, detail, version }] })
+    }
     if (check && observed) {
       const current = get()
       const brief = clean(observed.ok ? observed.stdout : observed.stderr || observed.stdout).trim().slice(-520)
@@ -181,7 +195,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     signal.throwIfAborted()
     if (finish || !verification(namedChecks(), version)) {
       if (finish !== undefined) return { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
-      return 'Continue with tools. Use runCheck for local files, runSSH with check=true for the SSH target and browserTab inspect with expect for a shared site, or call finishGoal and explain why verification is unavailable.'
+      return 'Continue with tools. Use runCheck for local files, runFreestyle with check=true and name for attached cloud checks, runSSH with check=true for the SSH target and browserTab inspect with expect for a shared site, or call finishGoal and explain why verification is unavailable.'
     }
     const verdict = await verifier.verify()
     signal.throwIfAborted()

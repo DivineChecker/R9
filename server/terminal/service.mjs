@@ -85,7 +85,7 @@ function httpsOrigin(origin) {
   catch { return false }
 }
 
-export function attachTerminal(server, { origin, password, runtime, ssh, clock = Date.now }) {
+export function attachTerminal(server, { origin, password, runtime, ssh, freestyle, clock = Date.now }) {
   const configured = httpsOrigin(origin) && typeof password === 'string' && password.length >= 24
   const expected = configured ? sha(password) : null
   const sessions = new Map()
@@ -106,7 +106,8 @@ export function attachTerminal(server, { origin, password, runtime, ssh, clock =
   async function route(req, res, pathname) {
     if (!pathname.startsWith(terminalRoute + '/')) return false
     if (req.method === 'GET' && pathname === terminalRoute + '/status') {
-      json(res, 200, { enabled: configured, authenticated: configured && !!authorized(req) })
+      const authenticated = configured && !!authorized(req)
+      json(res, 200, { enabled: configured, authenticated, ...(authenticated && freestyle && { freestyle: true }) })
       return true
     }
     if (!configured) { json(res, 503, { error: 'Terminal is disabled on this deployment.' }); return true }
@@ -128,11 +129,12 @@ export function attachTerminal(server, { origin, password, runtime, ssh, clock =
         attempts = []
         sessions.clear()
         command?.abort()
+        void freestyle?.close()
         closeActiveShell?.(4001, 'Terminal session replaced.')
         const token = randomBytes(32).toString('hex')
         sessions.set(sha(token).toString('hex'), clock() + sessionMs)
         res.setHeader('Set-Cookie', cookieHeader(token, sessionMs / 1000))
-        json(res, 200, { authenticated: true })
+        json(res, 200, { authenticated: true, ...(freestyle && { freestyle: true }) })
         return true
       }
       const session = authorized(req)
@@ -140,16 +142,36 @@ export function attachTerminal(server, { origin, password, runtime, ssh, clock =
       if (pathname === terminalRoute + '/logout') {
         sessions.delete(session.token)
         command?.abort()
+        void freestyle?.close()
         closeActiveShell?.(4001, 'Terminal locked.')
         res.setHeader('Set-Cookie', cookieHeader('', 0))
         json(res, 200, { authenticated: false })
       } else if (ssh && pathname === terminalRoute + '/ssh/list') {
         try { json(res, 200, { targets: ssh.list() }) }
         catch { json(res, 503, { error: 'Check the SSH target files and permissions on the relay.' }) }
+      } else if (freestyle && pathname === terminalRoute + '/freestyle/run') {
+        const body = await readJson(req, 2_900_000)
+        if (authorized(req)?.token !== session.token) { json(res, 401, { error: 'Session expired.' }); return true }
+        if (typeof body?.attachment !== 'string' || !/^[a-f0-9-]{36}$/.test(body.attachment) ||
+            !Array.isArray(body.files) || (body.files.length > 0 && !validCopy(body.files))) {
+          json(res, 400, { error: 'Invalid sandbox attachment or files.' }); return true
+        }
+        if (command) { json(res, 409, { error: 'Another command is running.' }); return true }
+        const controller = new AbortController()
+        command = controller
+        const timeout = setTimeout(() => controller.abort(), Math.min(340000, session.expiry - clock()))
+        res.once('close', () => controller.abort())
+        try {
+          const result = await freestyle.run(session.token + ':' + body.attachment, body.command, body.files, controller.signal)
+          controller.signal.throwIfAborted()
+          json(res, 200, result)
+        } catch (error) {
+          if (!res.destroyed) json(res, 502, { error: controller.signal.aborted ? 'Sandbox command canceled.' : error.message })
+        } finally { clearTimeout(timeout); command = undefined }
       } else if (ssh && pathname === terminalRoute + '/ssh/run') {
         const body = await readJson(req, 32768)
         if (authorized(req)?.token !== session.token) { json(res, 401, { error: 'Session expired.' }); return true }
-        if (command) { json(res, 409, { error: 'An SSH command is already running.' }); return true }
+        if (command) { json(res, 409, { error: 'Another command is already running.' }); return true }
         const controller = new AbortController()
         command = controller
         const timeout = setTimeout(() => controller.abort(), Math.min(300_000, session.expiry - clock()))

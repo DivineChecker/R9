@@ -190,6 +190,34 @@ Read `/data/rev9-studio-terminal/terminal-password` in that private SSH session 
 
 The interactive terminal stays under manual control. Agent SSH commands use a separate approved connection.
 
+## Freestyle sandbox for Code and Autopilot
+
+This is an optional cloud command runner on the private Weeny relay. It starts no VM until you approve a command. Local Python, JavaScript and preview execution are unchanged. Keep your [Freestyle API key](https://dash.freestyle.sh/) on the server. Never put it in chat, the project, or a Vite variable.
+
+For an existing private deployment, run these commands in Bash on the Weeny host. The hidden prompt saves a key outside the checkout. A server-only `FREESTYLE_API_KEY` environment variable takes precedence over that file.
+
+```bash
+(
+  set -eu
+  cd ~/R9
+  git pull --ff-only origin main
+  umask 077
+  read -rsp 'Freestyle API key: ' key
+  printf '\n'
+  test -n "$key"
+  printf '%s' "$key" > /data/rev9-studio-terminal/freestyle-key
+  chmod 600 /data/rev9-studio-terminal/freestyle-key
+  unset key
+  weeny deploy rev9-studio-terminal --build "npm ci && npm run build" -- node server/terminal/server.mjs
+)
+```
+
+1. Refresh Studio, open **Workspace → Terminal → Linux shell / SSH**, unlock it and choose **Attach Freestyle to agent**. No interactive shell is required.
+2. In Code or Autopilot, try “Use Freestyle to check that Linux is running with `test "$(uname -s)" = Linux && uname -s`. Send no files.” Review the command and any files before approving. Review output separately before sharing it with the model.
+3. Look for **Rev9 temporary sandbox** on the dashboard. The relay requests deletion 60 seconds after the last foreground command finishes, even if you leave the page. Starting another approved command during that minute resets the timer. A quiet foreground check stays active for up to 270 seconds. Background processes and chat activity do not keep the VM alive. Locking the terminal or canceling an active request triggers immediate cleanup. If the relay fails, the VM also has a rolling provider-side expiry. Freestyle processes expiry asynchronously.
+
+One VM is reused per active attachment until idle. Each command runs in a fresh directory. The same VM can still see earlier temporary files during that interval. Switching attachments creates a fresh VM on next use. Changes inside the VM are temporary. Have the agent edit saved workspace files and upload only what each check needs. The relay accepts up to 300 files, 2 MB total and 1 MiB compressed input. It grants no network rules. Use a clean, trusted Linux snapshot with dependencies preinstalled via the optional server setting `REV9_FREESTYLE_SNAPSHOT` for offline builds. The image must include sh, gzip, mktemp, mkdir and base64. No SSH credentials or model keys are required in the VM.
+
 ## Connect a system or a website
 
 Open **+ → Connect SSH server** or **+ → Connect browser tab**. The same controls are under **Workspace → Terminal**. Attach targets before sending a Code or Autopilot task. Attached targets appear above the prompt and are cleared when switching conversations or projects and on reload. Ask, Plan and delegated agents have no remote tools. The local Python and JavaScript sandboxes stay offline.

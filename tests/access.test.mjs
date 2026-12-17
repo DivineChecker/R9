@@ -162,3 +162,33 @@ test('the browser worker checks the Studio origin, top frame, target id and expi
   assert.ok((await send(req)).error)
   assert.equal(calls, 1)
 })
+
+test('Freestyle requires an attachment, selected safe files, command approval and output review', async () => {
+  const { useWorkspace } = await import('../src/store/state.ts')
+  useWorkspace.setState({ files: { 'test.txt': 'sample', '.env': 'secret', 'private.txt': 'fixture-secret-123' } })
+  useAccess.setState({}, true)
+  const offered = mode => toolsForMode(mode).some(t => t.name === 'runFreestyle')
+  assert(!offered('Code'))
+  useAccess.setState({ freestyle: crypto.randomUUID() })
+  assert(offered('Code') && offered('Autopilot') && !offered('Plan') && !offered('Ask'))
+  const calls = []
+  const agent = createAccessSession(signal, ['fixture-secret-123'], { remoteRequest: async (path, body) => {
+    calls.push({ path, body })
+    return { code: 0, output: 'good fixture-secret-123' }
+  } })
+  const command = 'cat test.txt'
+  const run = (paths, confirm = allow) => agent.run({ name: 'runFreestyle', input: { paths, command } }, confirm)
+  await assert.rejects(run(['.env']))
+  await assert.rejects(run(['private.txt']))
+  await assert.rejects(run(['test.txt'], deny))
+  assert.equal(calls.length, 0)
+  const approvals = []
+  const result = await run(['test.txt'], async approval => approvals.push(approval))
+  assert.deepEqual(approvals.map(a => a.confirm), ['Run in cloud', 'Share result'])
+  assert.match(approvals[0].detail, /cat test.txt.*Saved files.*test.txt/s)
+  assert.equal(calls[0].path, '/freestyle/run')
+  assert.equal(calls[0].body.files.length, 1)
+  assert.doesNotMatch(JSON.stringify([calls, approvals, result]), /fixture-secret/)
+  await assert.rejects(run([], async () => useAccess.setState({}, true)), /detached/)
+  assert.equal(calls.length, 1)
+})

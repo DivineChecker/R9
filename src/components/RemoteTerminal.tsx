@@ -28,6 +28,8 @@ async function terminalRequest(path: string, body?: object, signal?: AbortSignal
 export default function RemoteTerminal({ visible, close, keys, busy }: { busy: boolean; visible: boolean; close: () => void; keys: string[] }) {
   const [availability, setAvailability] = useState<Availability>('checking')
   const [connection, setConnection] = useState<Connection>('closed')
+  const freestyle = useAccess(state => state.freestyle)
+  const [cloudEnabled, setCloudEnabled] = useState(false)
   const attached = useAccess(state => state.ssh)
   const [servers, setServers] = useState<Server[]>([])
   const [selected, select] = useState(attached?.id ?? '')
@@ -50,7 +52,9 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
   useEffect(() => {
     const controller = new AbortController()
     terminalRequest('/status', undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) setAvailability(result.enabled ? result.authenticated ? 'ready' : 'locked' : 'disabled')
+      if (controller.signal.aborted) return
+      setCloudEnabled(!!result.freestyle)
+      setAvailability(result.enabled ? result.authenticated ? 'ready' : 'locked' : 'disabled')
     }).catch(() => { if (!controller.signal.aborted) setAvailability('unavailable') })
     return () => controller.abort()
   }, [])
@@ -66,7 +70,8 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
 
   useEffect(() => {
     if (availability === 'locked') {
-      useAccess.setState({ ssh: undefined })
+      useAccess.setState({ ssh: undefined, freestyle: undefined })
+      setCloudEnabled(false)
       setServers([])
       select('')
     }
@@ -139,6 +144,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
     setPending(true)
     try {
       const result = await terminalRequest('/login', { password })
+      setCloudEnabled(!!result.freestyle)
       if (result.authenticated) setAvailability('ready')
     } catch (error) { setError(messageOf(error)) }
     finally { setPassword(''); setPending(false) }
@@ -292,6 +298,13 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
           <p>On the relay, run this from the Rev9 checkout using the target’s verified public SSH host key. Add the printed client public key to the remote user’s authorized_keys and refresh Studio.</p>
           <code>weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs /data/rev9-studio-terminal/ssh-servers my-server HOST USER 22 "ssh-ed25519 HOST_PUBLIC_KEY"</code>
         </details>}
+        {cloudEnabled && <div className="access-buttons">
+          <button type="button" className="cp-action" aria-pressed={!!freestyle} disabled={!freestyle && busy}
+            onClick={() => useAccess.setState({ freestyle: freestyle ? undefined : crypto.randomUUID() })}>
+            {freestyle ? 'Detach Freestyle' : 'Attach Freestyle to agent'}
+          </button>
+          <span>Offline VM · 1 min idle shutdown</span>
+        </div>}
       </div>
       <div ref={host} className="remote-xterm" aria-label="Interactive Linux shell" />
       <p className="remote-terminal-status" role="status">{connection === 'open' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : 'Disconnected'}

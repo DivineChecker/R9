@@ -1,24 +1,27 @@
 import { create } from 'zustand'
-import { terminalBase } from '../terminal/workspace'
+import { prepareWorkspaceCopy, terminalBase } from '../terminal/workspace'
 import { redact } from '../workspace/exports'
-import { startExecution, terminal } from '../store/state'
+import { startExecution, terminal, useWorkspace } from '../store/state'
 import type { Approval, ToolBlock } from '../agent/types'
 
 export type Server = { alias: string; user: string; host: string; port: number; id: string; publicKey: string }
 export type Tab = { id: string; origin: string }
 type Control = { ref: number; label: string; kind: string; options?: string[] }
 type Page = { snapshot: string; title: string; text: string; controls: Control[] }
-export const useAccess = create<{ ssh?: Server; tab?: Tab }>(() => ({}))
+export const useAccess = create<{ ssh?: Server; tab?: Tab; freestyle?: string }>(() => ({}))
 export const serverName = (s: Server) => s.alias + ' · ' + s.user + '@' + s.host + ':' + s.port
 
-export async function sshRequest<T>(path: 'list' | 'run', body: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(terminalBase + '/ssh/' + path, {
+export function sshRequest<T>(path: 'list' | 'run', body: object, signal?: AbortSignal) {
+  return remoteRequest<T>('/ssh/' + path, body, signal)
+}
+async function remoteRequest<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(terminalBase + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
   })
-  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Weeny deployment to use SSH.')
+  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Weeny deployment to run remote commands.')
   const data = await res.json()
-  if (!res.ok) throw Error(data?.error || 'SSH request failed.')
+  if (!res.ok) throw Error(data?.error || 'Remote request failed.')
   return data
 }
 
@@ -57,8 +60,8 @@ export function isCheck(call: ToolBlock) {
     call.input.action === 'inspect' && typeof call.input.expect === 'string' && !!call.input.expect.trim()
 }
 
-export function createAccessSession(signal: AbortSignal, keys: string[], io = { sshRequest, tabRequest }) {
-  const { ssh, tab } = useAccess.getState()
+export function createAccessSession(signal: AbortSignal, keys: string[], io = { sshRequest, tabRequest, remoteRequest }) {
+  const { ssh, tab, freestyle } = useAccess.getState()
   let page: Page | undefined
   const clean = (value: string) => redact(value, keys).replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
   function plain(value: unknown, size: number) {
@@ -76,6 +79,41 @@ export function createAccessSession(signal: AbortSignal, keys: string[], io = { 
   async function run(call: ToolBlock, confirm: Confirm) {
     const { input } = call
     signal.throwIfAborted()
+    if (call.name === 'runFreestyle') {
+      const saved = useWorkspace.getState().files
+      function checkTarget() {
+        signal.throwIfAborted()
+        if (!freestyle || freestyle !== useAccess.getState().freestyle) throw Error('Freestyle detached.')
+        if (saved !== useWorkspace.getState().files) throw Error('Workspace changed. Rerun the check on the latest files.')
+      }
+      checkTarget()
+      const command = plain(input.command, 12000)
+      const paths = input.paths ?? []
+      if (!Array.isArray(paths) || paths.length > 300 || paths.some(p => typeof p !== 'string' || !Object.hasOwn(saved, p)))
+        throw Error('Select existing saved files by exact path.')
+      const copy = paths.length ? prepareWorkspaceCopy(Object.fromEntries(paths.map(p => [p, saved[p]])), keys) : { files: [], filtered: 0 }
+      const { files } = copy
+      if (copy.filtered || files.length !== paths.length) throw Error('Remove duplicate, sensitive or excluded files from this request.')
+      await confirm({ title: 'Run in Freestyle?', confirm: 'Run in cloud',
+        description: 'Send this command and the listed saved files to a temporary Linux VM. Internet access is blocked. Compute may incur charges. The VM is deleted after 60 seconds idle.',
+        detail: command + '\n\n' + (files.length ? 'Saved files\n' + files.map(f => f.path).join('\n') : 'No files'), danger: true })
+      checkTarget()
+      startExecution()
+      terminal('Freestyle · Running approved command', 'meta')
+      const controller = new AbortController()
+      const unsub = useAccess.subscribe(state => { if (state.freestyle !== freestyle) controller.abort() })
+      try {
+        const { code, output } = await io.remoteRequest<{ code: number; output: string }>('/freestyle/run',
+          { attachment: freestyle, command, files }, AbortSignal.any([controller.signal, signal]))
+        checkTarget()
+        terminal('Freestyle · Exit ' + code + ' · Shuts down after 60 seconds idle', code === 0 ? 'ok' : 'stderr')
+        const safe = clean(output).slice(0, 14000)
+        await share(safe, confirm)
+        checkTarget()
+        if (safe) terminal(safe, code === 0 ? 'stdout' : 'stderr')
+        return { text: JSON.stringify({ exit: code, untrustedOutput: safe, truncated: output.length > 14000 }), error: code !== 0 }
+      } finally { unsub() }
+    }
     if (call.name === 'runSSH') {
       if (!ssh || ssh !== useAccess.getState().ssh) throw Error('Attach a server in Terminal → Linux shell before starting a task.')
       const command = plain(input.command, 12000)

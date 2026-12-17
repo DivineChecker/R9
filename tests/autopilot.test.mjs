@@ -200,3 +200,24 @@ test('Autopilot requires an independent SSH check after a remote action', async 
   assert.equal(commands.length, 5)
   assert.doesNotMatch(JSON.stringify(checked.current()), /fixture server output/)
 })
+
+test('Autopilot counts only approved, passing Freestyle checks on the latest saved workspace', async t => {
+  const { useAccess } = await import('../src/access/session.ts')
+  useAccess.setState({ freestyle: crypto.randomUUID() }, true)
+  t.after(() => useAccess.setState({}, true))
+  let code = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/remote-terminal/freestyle/run')
+    assert.equal(JSON.parse(options.body).files[0].path, 'main.js')
+    return Response.json({ code, output: 'private fixture output' })
+  })
+  const opts = { approve: async () => true }
+  const check = (verify = true) => call('runFreestyle', { paths: ['main.js'], command: 'test -f main.js', name: 'Exists', check: verify })
+  const run = (steps, options = opts) => scenario([[plan(), ...steps, finish()]], options).start()
+  assert.equal((await run([check(false)])).status, 'unverified')
+  assert.equal((await run([check()], { approve: async () => false })).status, 'unverified')
+  assert.equal((await run([check(), edit('later')])).status, 'unverified')
+  assert.equal((await run([edit('now'), check()])).status, 'verified')
+  code = 1
+  assert.equal((await run([check()])).status, 'unverified')
+})

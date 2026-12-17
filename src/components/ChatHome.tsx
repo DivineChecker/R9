@@ -279,7 +279,8 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
     if (connecting && window.innerWidth <= 800) { setWorkspaceOpen(false); setSidebar(false) }
   }, [connecting])
   const input = connectionPrompt || <form className="chat-box" onSubmit={send}>
-    {(access.ssh || access.tab) && <div className="access-chips">
+    {(access.ssh || access.tab || access.freestyle) && <div className="access-chips">
+      {access.freestyle && <button type="button" onClick={() => useAccess.setState({ freestyle: undefined })} title="Detach Freestyle sandbox"><Server size={14} />Freestyle ×</button>}
       {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
       {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
     </div>}

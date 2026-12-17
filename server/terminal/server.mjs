@@ -9,6 +9,7 @@ import { isProviderPath, relayRev9 } from '../rev9.mjs'
 import { relayWeb, webRoute } from '../web/relay.mjs'
 import { relayClient, readPublicPage } from '../web/node.mjs'
 import { makeDockerRuntime } from './runtime.mjs'
+import { makeFreestyle } from './freestyle.mjs'
 import { makeSSH } from './ssh.mjs'
 import { attachTerminal } from './service.mjs'
 
@@ -78,5 +79,10 @@ const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, 
   }
 })
 const ssh = makeSSH(process.env.REV9_SSH_DIR || (configDir && resolve(configDir, 'ssh-servers')))
-const terminal = attachTerminal(server, { origin, password, runtime, ssh })
+const freestyle = makeFreestyle({
+  key: process.env.FREESTYLE_API_KEY?.trim() || (configDir && await readFile(resolve(configDir, 'freestyle-key'), 'utf8').then(s => s.trim(), () => '')),
+  snapshotId: process.env.REV9_FREESTYLE_SNAPSHOT,
+})
+delete process.env.FREESTYLE_API_KEY
+const terminal = attachTerminal(server, { origin, password, runtime, ssh, freestyle })
 server.listen(port, '127.0.0.1', () => console.log('Rev9 Studio listening on port ' + port))
