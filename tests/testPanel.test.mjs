@@ -119,3 +119,19 @@ test('Fix with agent prompt preserves rerun arguments and limits and redacts out
   assert.doesNotMatch(message, /private-fixture-value/)
   assert.ok(message.length < 5000)
 })
+
+test('compile-only checks syntax without running Python or JavaScript files', async () => {
+  const python = await loadPyodide()
+  for (const [language, path, valid, invalid] of [
+    ['python', 'src/rotator.py', 'raise RuntimeError("should not run")', 'def rotate(:'],
+    ['javascript', 'src/rotator.js', 'throw Error("should not run")', 'const broken = ;'],
+  ]) {
+    const compile = source => run({ language, path, files: { [path]: source }, folders: [], compileOnly: true }, python)
+    const pass = await compile(valid)
+    assert.equal(pass.ok, true, pass.stderr)
+    assert.match(pass.stdout, /Syntax OK/)
+    const fail = await compile(invalid)
+    assert.equal(fail.ok, false)
+    assert.match(fail.stderr, /SyntaxError/)
+  }
+})

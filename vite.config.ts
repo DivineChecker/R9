@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { copyFile, mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
@@ -16,37 +16,38 @@ import { PYODIDE_VERSION, PYTHON_CORE, PYTHON_LOCK, selectedPythonLock } from '.
 const require = createRequire(import.meta.url)
 const pyodide = dirname(require.resolve('pyodide'))
 const lock = selectedPythonLock(JSON.parse(readFileSync(resolve(pyodide, PYTHON_LOCK), 'utf8')))
-const runtime = new Map<string, string>(PYTHON_CORE.map(name => [name, resolve(pyodide, name)]))
-const lockJSON = JSON.stringify(lock)
-for (const wheel of Object.values(lock.packages)) {
-  const path = resolve('vendor', 'pyodide', PYODIDE_VERSION, wheel.file_name)
-  const actual = createHash('sha256').update(readFileSync(path)).digest('hex')
-  if (actual !== wheel.sha256) throw new Error('Bundled Python wheel failed integrity verification: ' + wheel.file_name)
-  runtime.set(wheel.file_name, path)
+// Keep Python in Vite's output graph, including deployments that publish only
+// the entry page and assets directory. The client never fetches a separate lock.
+const runtime = new Map<string, Buffer>()
+const hashes: Record<string, string> = {}
+function addPythonAsset(name: string, path: string, expected?: string) {
+  const bytes = readFileSync(path)
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  if (expected && hash !== expected) throw new Error('Bundled Python wheel failed integrity verification: ' + name)
+  hashes[name] = hash
+  runtime.set('python-' + hash + '.bin', bytes)
 }
+for (const name of PYTHON_CORE) addPythonAsset(name, resolve(pyodide, name))
+for (const { file_name, sha256 } of Object.values(lock.packages))
+  addPythonAsset(file_name, resolve('vendor', 'pyodide', PYODIDE_VERSION, file_name), sha256)
+
 const pythonAssets: Plugin = {
   name: 'local-python-runtime',
+  config() {
+    return { define: { __REV9_PYTHON__: JSON.stringify({ lock, hashes }) } }
+  },
   configureServer(server) {
-    server.middlewares.use('/runtime', (request, response, next) => {
+    server.middlewares.use(server.config.base + 'assets', (request, response, next) => {
       const name = request.url?.split('?')[0].slice(1)
-      if (name === PYTHON_LOCK) {
-        response.setHeader('Content-Type', 'application/json')
-        response.end(lockJSON)
-        return
-      }
-      const file = name && runtime.get(name)
-      if (!file) return next()
-      if (name.endsWith('.wasm')) response.setHeader('Content-Type', 'application/wasm')
-      createReadStream(file).on('error', next).pipe(response)
+      const bytes = name && runtime.get(name)
+      if (!bytes) return next()
+      response.setHeader('Content-Type', 'application/octet-stream')
+      response.end(bytes)
     })
   },
-  async closeBundle() {
-    const target = 'dist/client/runtime'
-    await mkdir(target, { recursive: true })
-    await Promise.all([
-      writeFile(resolve(target, PYTHON_LOCK), lockJSON),
-      ...[...runtime].map(([name, source]) => copyFile(source, resolve(target, name))),
-    ])
+  generateBundle() {
+    for (const [name, source] of runtime)
+      this.emitFile({ type: 'asset', fileName: 'assets/' + name, source })
   },
 }
 const apiRoute: Plugin = {

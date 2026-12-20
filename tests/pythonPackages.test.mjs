@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { workerProgram } from '../src/sandbox/worker.ts'
 import { limits } from '../src/sandbox/outputs.ts'
-import { PYODIDE_VERSION, PYTHON_PACKAGES, selectedPythonLock } from '../src/sandbox/pythonPackages.ts'
+import { PYODIDE_VERSION, PYTHON_CORE, PYTHON_PACKAGES, selectedPythonLock } from '../src/sandbox/pythonPackages.ts'
 
 const pyodide = dirname(createRequire(import.meta.url).resolve('pyodide'))
 const upstream = JSON.parse(await readFile(join(pyodide, 'pyodide-lock.json'), 'utf8'))
@@ -70,4 +70,28 @@ test('the worker reads allowlisted assets only during Python initialization', as
     packages: names, runId: 'python-packages', limits,
   } })
   assert.deepEqual(messages, [{ kind: 'done', ok: true, outputs: [], runId: 'python-packages' }])
+})
+
+test('Vite includes the restricted lock and all runtime binaries in its build output', async () => {
+  const { build } = await import('vite')
+  const { output } = await build({
+    logLevel: 'error',
+    base: '/studio/',
+    build: { write: false, rollupOptions: { input: 'src/sandbox/runner.ts', preserveEntrySignatures: 'strict' } },
+  })
+  const lock = selectedPythonLock(upstream)
+  const chunks = output.filter(item => item.type === 'chunk').map(item => item.code).join('\n')
+  assert.ok(!chunks.includes('runtime/pyodide-lock.json'))
+  const expected = Object.values(lock.packages).map(wheel => wheel.sha256)
+  for (const name of PYTHON_CORE) {
+    const bytes = await readFile(join(pyodide, name))
+    expected.push(createHash('sha256').update(bytes).digest('hex'))
+  }
+  for (const hash of expected) {
+    const asset = output.find(item => item.fileName === 'assets/python-' + hash + '.bin')
+    assert.ok(asset, 'Missing runtime asset ' + hash)
+    assert.equal(createHash('sha256').update(asset.source).digest('hex'), hash)
+    assert.ok(chunks.includes(hash))
+  }
+  for (const wheel of Object.values(lock.packages)) assert.ok(chunks.includes(wheel.file_name))
 })

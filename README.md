@@ -110,9 +110,11 @@ Use Left and Right or Home and End to move between workspace tabs. Press Escape 
 
 Python runs and Python tests include NumPy 2.0.2, pandas 2.2.3, Matplotlib 3.8.4, and Pillow 10.2.0 (`import PIL`), plus their pinned dependencies. Import them directly in Python. Matplotlib uses the Agg backend so plots can be saved to workspace files.
 
-Both builds copy the verified wheels and a restricted Pyodide lockfile into `dist/client/runtime/`. The app loads those assets from its own origin before handing them to the isolated worker. Python code runs with network access disabled and the package set is fixed. See [wheel provenance](vendor/pyodide/README.md).
+Both builds embed the restricted Pyodide lock in the app and emit hashed Python binaries in `dist/client/assets/`. Deploy the entire `dist/client/` directory together. The browser fetches the binaries from the same origin and verifies their SHA-256 hashes before starting the isolated worker. Python code runs with network access disabled and the package set is fixed. See [wheel provenance](vendor/pyodide/README.md).
 
 ## Tests
+
+In Code and Autopilot, the agent can use `runCode` with a saved path and `test: true` to run a discovered test. Use `compileOnly: true` instead for a syntax check of a Python file or a JavaScript async script without executing it. This does not resolve dependencies, build a project, or count as a behavioral test.
 
 Open **Workspace → Tests** to discover saved Python unittest files and JavaScript test files. Select **Run** beside a file or **Run all** to run the listed files in order. Expand **Output** to inspect each result. Runs use a snapshot of the saved project, and the panel marks results when the saved workspace changes. The terminal also records test output.
 

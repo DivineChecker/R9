@@ -1,7 +1,7 @@
 import { messageOf, own, uid } from '../shared'
 import { startExecution, terminal, useRuntime, useWorkspace } from '../store/state'
 import type { ExecInput, RunResult } from './types'
-import { unpack } from '../workspace/content'
+import { binary, unpack } from '../workspace/content'
 import type { FileTree } from '../workspace/writes'
 import { checkedPath, limits, validateOutputs } from './outputs'
 import { workerProgram } from './worker'
@@ -14,28 +14,31 @@ import { PYTHON_CORE, PYTHON_LOCK, PYTHON_PACKAGES, selectedPythonLock } from '.
 const packageNames = Object.keys(PYTHON_PACKAGES)
 let pythonPromise: Promise<Record<string, ArrayBuffer>> | undefined
 
-async function fetchRuntimeAsset(name: string) {
-  const url = new URL(import.meta.env.BASE_URL + 'runtime/' + name, document.baseURI)
+declare const __REV9_PYTHON__: { lock: unknown; hashes: Record<string, string> }
+
+async function fetchRuntimeAsset(name: string, hash: string) {
+  const file = 'python-' + hash + '.bin'
+  // Production chunks and Python binaries are siblings even under a path prefix.
+  const url = import.meta.env.DEV
+    ? new URL(import.meta.env.BASE_URL + 'assets/' + file, document.baseURI)
+    : new URL(file, import.meta.url)
   if (url.origin !== location.origin) throw new Error('The Python runtime must be served by this app.')
   const response = await fetch(url, {
     mode: 'same-origin', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(30_000),
   })
-  if (!response.ok) throw new Error('Missing bundled Python asset: ' + name)
-  return response.arrayBuffer()
+  if (!response.ok) throw new Error('Python asset ' + name + ' returned HTTP ' + response.status + '. Redeploy the complete app assets.')
+  const bytes = await response.arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  if (actual !== hash) throw new Error('Bundled Python asset failed integrity verification: ' + name)
+  return [name, bytes] as const
 }
 
 async function bundledPythonAssets() {
-  const index = await fetchRuntimeAsset(PYTHON_LOCK)
-  const lock = selectedPythonLock(JSON.parse(new TextDecoder().decode(index)))
-  const core = PYTHON_CORE.map(async name => [name, await fetchRuntimeAsset(name)] as const)
-  const wheels = Object.values(lock.packages).map(async ({ file_name: name, sha256 }) => {
-    const bytes = await fetchRuntimeAsset(name)
-    const hash = await crypto.subtle.digest('SHA-256', bytes)
-    const expected = Uint8Array.from(sha256.match(/.{2}/g)!, byte => Number.parseInt(byte, 16))
-    if (!new Uint8Array(hash).every((byte, i) => byte === expected[i]))
-      throw new Error('Bundled Python wheel failed integrity verification: ' + name)
-    return [name, bytes] as const
-  })
+  const lock = selectedPythonLock(__REV9_PYTHON__.lock)
+  const index = new TextEncoder().encode(JSON.stringify(lock)).buffer
+  const core = PYTHON_CORE.map(name => fetchRuntimeAsset(name, __REV9_PYTHON__.hashes[name]))
+  const wheels = Object.values(lock.packages).map(wheel => fetchRuntimeAsset(wheel.file_name, wheel.sha256))
   return Object.fromEntries([[PYTHON_LOCK, index], ...await Promise.all([...core, ...wheels])])
 }
 
@@ -52,7 +55,7 @@ function loadPythonAssets(signal: AbortSignal) {
   })
 }
 
-export type ExecutionOptions = { test?: 'panel' | 'agent'; tree?: FileTree; isolated?: boolean; label?: string }
+export type ExecutionOptions = { compileOnly?: boolean; test?: 'panel' | 'agent'; tree?: FileTree; isolated?: boolean; label?: string }
 
 function runner(taskId: string | null, signal: AbortSignal, input: ExecInput, original: FileTree, options?: ExecutionOptions, assets?: Record<string, ArrayBuffer>): Promise<RunResult> {
   return new Promise(resolve => {
@@ -148,9 +151,11 @@ export async function execute(language: string, path: string | undefined, code: 
   const { files, folders } = options?.tree ?? useWorkspace.getState()
   if (path) checkedPath(path)
   if (path && !own(files, path)) throw new Error(`File not found: ${path}`)
+  if (options?.compileOnly && (!path || options.test || code !== undefined || binary(files[path])))
+    throw new Error('Compile one saved text file without test mode or inline code.')
   const taskId = useRuntime.getState().taskId
   if (options?.test !== 'panel' && !options?.isolated) startExecution()
-  const command = options?.test ? (language === 'python' ? 'unittest' : 'js test') : language === 'python' ? 'python' : 'js'
+  const command = options?.compileOnly ? 'compile ' + language : options?.test ? (language === 'python' ? 'unittest' : 'js test') : language === 'python' ? 'python' : 'js'
   terminal((options?.label ? options.label + ' · ' : '') + `$ ${command} ${path ?? '<snippet>'}`, 'command')
   const start = performance.now()
   try {
@@ -163,7 +168,7 @@ export async function execute(language: string, path: string | undefined, code: 
     const assets = language === 'python' ? await loadPythonAssets(signal) : undefined
     signal.throwIfAborted()
     const inputs = Object.fromEntries(Object.entries(files).map(([name, content]) => [name, unpack(content)]))
-    const result = await runner(taskId, signal, { language, path, code, files: inputs, folders,
+    const result = await runner(taskId, signal, { language, path, code, files: inputs, folders, compileOnly: options?.compileOnly,
       ...(options?.test ? { unitTest: true, modules } : {}) }, { files, folders }, options, assets)
     terminal(`Exit code ${result.ok ? 0 : 1} · ${((performance.now() - start) / 1000).toFixed(2)}s`, result.ok ? 'ok' : 'meta')
     return result

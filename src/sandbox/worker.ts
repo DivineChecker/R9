@@ -143,12 +143,18 @@ export function workerProgram(runJavascriptTests?: typeof javascriptTests) {
             }
           }
         }
-        // Run files with __main__, their own directory, and the project root on sys.path.
-        await python.runPythonAsync(
-          'import sys, os\nsys.dont_write_bytecode = True\nsys.path.insert(0, "/project")\n' + (input.path && !input.unitTest
-            ? `import runpy\nfile_path = ${JSON.stringify(input.path)}\nsys.path.insert(0, os.path.dirname(os.path.abspath(file_path)))\nrunpy.run_path(file_path, run_name="__main__")\n`
-            : input.code ?? ''),
-        )
+        if (input.compileOnly) {
+          const path = JSON.stringify(input.path)
+          await python.runPythonAsync(`with open(${path}, "rb") as source:\n    compile(source.read(), ${path}, "exec")\n`)
+          print('stdout', 'Syntax OK: ' + input.path)
+        } else {
+          // Run files with __main__, their own directory, and the project root on sys.path.
+          await python.runPythonAsync(
+            'import sys, os\nsys.dont_write_bytecode = True\nsys.path.insert(0, "/project")\n' + (input.path && !input.unitTest
+              ? `import runpy\nfile_path = ${JSON.stringify(input.path)}\nsys.path.insert(0, os.path.dirname(os.path.abspath(file_path)))\nrunpy.run_path(file_path, run_name="__main__")\n`
+              : input.code ?? ''),
+          )
+        }
       } else {
         const sandboxConsole = Object.freeze({
           log: (...args: unknown[]) => print('stdout', ...args),
@@ -165,8 +171,12 @@ export function workerProgram(runJavascriptTests?: typeof javascriptTests) {
         } else {
           const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
           const code = input.code ?? input.files[input.path]
-          const result = await new AsyncFunction('console', 'workspace', '"use strict";\n' + code)(sandboxConsole, workspace)
-          if (result !== undefined) print('stdout', result)
+          const script = new AsyncFunction('console', 'workspace', '"use strict";\n' + code)
+          if (input.compileOnly) print('stdout', 'Syntax OK: ' + input.path)
+          else {
+            const result = await script(sandboxConsole, workspace)
+            if (result !== undefined) print('stdout', result)
+          }
         }
       }
     } catch (error) {

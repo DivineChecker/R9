@@ -50,7 +50,7 @@ export async function runSubagent({ role, task, paths, workspace, label, router,
       if ((path === undefined) === (code === undefined) || (input.test === true && !path))
         throw new Error('Choose one saved path or snippet. Test mode requires a test path.')
       const result = await runSandbox(language, path, code, signal, {
-        tree: draft, isolated: true, label, ...(input.test === true ? { test: 'agent' } : {}),
+        tree: draft, isolated: true, label, compileOnly: input.compileOnly === true, ...(input.test === true ? { test: 'agent' } : {}),
       })
       return { ...result, stdout: result.stdout.slice(-6000), stderr: result.stderr.slice(-6000), scope: 'Private snapshot only' }
     }

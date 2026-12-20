@@ -154,6 +154,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       version = await workspaceVersion()
     }
     if (check) {
+      if (call.input.compileOnly === true) return result('Use runCode for syntax checks and runCheck for behavioral tests.', true)
       name = clean(textParam(call.input, 'name', 100)).trim()
       if (!name || name.startsWith('Freestyle · ') || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
         return result('Provide a check name and Python or JavaScript.', true)
