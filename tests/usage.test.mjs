@@ -98,3 +98,51 @@ test('a provider usage overrun is recorded and ends the run before the next requ
   assert.equal(usage.cost, estimateCost(rates, 1000, 1000))
   assert.throws(() => guard(profile(rates), payload), /spending limit reached/)
 })
+
+test('Synthetic dollar-prefixed per-token catalog rates reach the task estimate and spending limit', async t => {
+  const { discoverModels } = await import('../src/providers/catalog.ts')
+  const config = { ...newProfile('custom'), endpoint: 'https://api.synthetic.new/v1', key: 'fixture', model: 'syn:large:text' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [
+    { id: config.model, pricing: { prompt: '$0.0000006', completion: '$0.0000012', request: '0' } }
+  ] }))
+  config.prefs.list = await discoverModels(config, new AbortController().signal)
+  assert.deepEqual(config.prefs.list[0].price, { input: 0.6, output: 1.2 })
+  let usage = emptyUsage
+  const guard = enforceLimits(limits, () => usage, value => { usage = value }, { spendLimit: 0.01 })
+  guard(config, payload).settle(true, { input: 4000, output: 431 })
+  assert.ok(Math.abs(usage.cost - 0.0029172) < 1e-12)
+  for (const bad of ['$$1', '$-1', '€0.01', '$0.5 USD', '$']) assert.equal(catalogPrice({ prompt: bad, completion: '0' }), undefined)
+  assert.equal(catalogPrice({ prompt: '$1', completion: '$1', currency: 'CAD' }), undefined)
+})
+
+test('current rates fill only fully unpriced groups for the same profile without mutating history', () => {
+  const p = profile(rates)
+  const missing = { input: 500, output: 250, estimatedTokens: 0, cost: null }
+  const first = addEstimate(undefined, p, missing)
+  const both = addEstimate(first, p, missing)
+  const summary = summarizeUsage([both], [p])
+  assert.equal(summary.total.cost, 0.006)
+  assert.equal(summary.total.unpriced, 0)
+  assert.equal(summary.repriced, true)
+  assert.equal(summarizeUsage([both]).total.unpriced, 2)
+  assert.equal(summarizeUsage([both], [{ ...p, id: 'different' }]).total.unpriced, 2)
+  assert.equal(summarizeUsage([both], [{ ...p, label: 'different' }]).total.unpriced, 2)
+  const mixed = addEstimate(first, p, { ...missing, cost: 7 })
+  assert.equal(summarizeUsage([mixed], [p]).total.cost, 7)
+  assert.equal(summarizeUsage([mixed], [p]).total.unpriced, 1)
+  assert.equal(summarizeUsage([mixed], [p]).repriced, false)
+})
+
+test('a feed arriving during generation prices the settled task without counting a second attempt', async t => {
+  const { refreshRates } = await import('../src/usage/pricing.ts')
+  let usage = emptyUsage
+  const guard = enforceLimits(limits, () => usage, value => { usage = value })
+  const pending = guard(profile(), payload)
+  assert.equal(usage.unpriced, 1)
+  t.mock.method(globalThis, 'fetch', async () => Response.json([['openrouter', model, '', 2, 4]]))
+  assert.ok(await refreshRates(true))
+  pending.settle(true, { input: 500, output: 250 })
+  assert.equal(usage.cost, 0.002)
+  assert.equal(usage.rounds, 1)
+  assert.equal(usage.unpriced, 0)
+})

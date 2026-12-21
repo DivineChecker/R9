@@ -10,28 +10,42 @@ export function priceTable(data) {
       if (!id(o?.provider) || !valid(o.input) || !valid(o.output)) continue
       const name = id(o.providerModelId) || id(model.key)
       if (!name) continue
-      rows.push([o.provider, name, id(o.openrouterId), o.input, o.output])
+      rows.push([o.provider, name, id(o.openrouterId), o.input, o.output, id(model.key)])
     }
   }
   if (!rows.length) throw Error('Empty rates')
   return rows
 }
 
+const endpoint = 'https://costpertoken.vercel.app/api/v1/prices'
+async function fetchTable(key, send) {
+  async function load(url, options) {
+    const response = await send(new URL(url), { redirect: 'error', ...options })
+    if (!response.ok) throw Error('Price feed failed')
+    return priceTable(await response.json())
+  }
+  if (key) {
+    try {
+      const table = await load(endpoint, { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(12000) })
+      return { table, source: 'api' }
+    } catch { /* The public file has the same schema and requires no credentials. */ }
+  }
+  const table = await load(endpoint + '.json', { signal: AbortSignal.timeout(30000) })
+  return { table, source: key ? 'fallback' : 'public' }
+}
+
 let cached, pending
 export async function priceResponse(key, send = fetch) {
-  const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
-  if (!key) return reply({ error: 'CostPerToken is not configured on this server.' }, 503)
-  if (cached?.expires > Date.now()) return reply(cached.table)
+  const headers = { 'Cache-Control': 'private, no-store' }
   try {
-    pending ??= (async () => {
-      const url = new URL('https://costpertoken.vercel.app/api/v1/prices')
-      url.searchParams.set('key', key)
-      const response = await send(url, { redirect: 'error', signal: AbortSignal.timeout(15000) })
-      if (!response.ok) throw Error('Price feed failed')
-      const table = priceTable(await response.json())
-      cached = { table, expires: Date.now() + 3600000 }
-      return table
-    })().finally(() => { pending = undefined })
-    return reply(await pending)
-  } catch { return reply({ error: 'CostPerToken rates unavailable.' }, 502) }
+    if (!cached || cached.expires <= Date.now()) {
+      pending ??= fetchTable(key?.trim(), send)
+        .then(result => ({ ...result, expires: Date.now() + 3600000 }))
+        .finally(() => { pending = undefined })
+      cached = await pending
+    }
+    return Response.json(cached.table, { headers: { ...headers, 'X-Rev9-Price-Source': cached.source } })
+  } catch {
+    return Response.json({ error: 'CostPerToken rates unavailable.' }, { status: 502, headers })
+  }
 }

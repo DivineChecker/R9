@@ -2,14 +2,16 @@ import { useState } from 'react'
 import { allModels } from '../providers/catalog'
 import { displayName } from '../providers/directory'
 import type { ModelPrefs, Profile } from '../providers/types'
-import { priceFor, refreshRates, rate, usd, type ModelPrice } from '../usage/pricing'
+import { priceFor, refreshRates, rate, usd, useRates, type ModelPrice } from '../usage/pricing'
 
 function RateForm({ profile, selected, update }: {
   profile: Profile; selected: string; update: (price?: ModelPrice) => void
 }) {
   const current = priceFor(profile, selected)
-  const [input, setInput] = useState(current ? String(current.price.input) : '')
-  const [output, setOutput] = useState(current ? String(current.price.output) : '')
+  const [inputEdit, setInput] = useState<string>()
+  const [outputEdit, setOutput] = useState<string>()
+  const input = inputEdit ?? (current ? String(current.price.input) : '')
+  const output = outputEdit ?? (current ? String(current.price.output) : '')
   const [request, setRequest] = useState(current?.price.request === undefined ? '' : String(current.price.request))
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
@@ -31,7 +33,7 @@ function RateForm({ profile, selected, update }: {
     setError('')
     setSaved(true)
   }}>
-    <p className="modal-copy">{current?.from === 'CostPerToken' ? 'CostPerToken rates shown below. Saving sets a manual override.' : 'No catalog rate for this model.'}</p>
+    <p className="modal-copy">{current?.from === 'CostPerToken' ? 'CostPerToken rates shown below. Saving sets a manual override.' : current ? 'Manual rates for this model.' : 'No matching rate for this model. Refresh the provider catalog or enter rates below.'}</p>
     <label className="form-label">Input (USD per million tokens)
       <input required type="number" min="0" max="1000000" step="any" value={input} onChange={e => { setInput(e.target.value); setSaved(false) }} />
     </label>
@@ -46,9 +48,8 @@ function RateForm({ profile, selected, update }: {
     <div className="modal-actions">
       {current?.from === 'Manual' && <button type="button" className="secondary-button" onClick={() => {
         update()
-        const fallback = priceFor({ ...profile, prefs: { ...profile.prefs, prices: {} } }, selected)
-        setInput(fallback ? String(fallback.price.input) : '')
-        setOutput(fallback ? String(fallback.price.output) : '')
+        setInput(undefined)
+        setOutput(undefined)
         setRequest('')
         setSaved(false)
         setError('')
@@ -61,24 +62,26 @@ function RateForm({ profile, selected, update }: {
 export function Pricing({ profile, change, back }: {
   profile: Profile; change: (prefs: ModelPrefs) => void; back: () => void
 }) {
-  const [feed, setFeed] = useState('')
+  const { status } = useRates()
+  const [loading, setLoading] = useState(false)
   const models = allModels(profile.prefs)
   const [selected, setSelected] = useState(profile.model || models[0]?.id || '')
   const model = models.some(item => item.id === selected) ? selected : models[0]?.id
   return <div className="pricing-form">
-    <p className="modal-copy">{displayName(profile)} · Prices apply to future estimates.</p>
-    <button className="secondary-button" type="button" onClick={async () => {
-      setFeed('Refreshing…')
-      setFeed(await refreshRates(true) ? 'CostPerToken loaded' : 'Feed unavailable. Check the server key.')
+    <p className="modal-copy">{displayName(profile)} · Prices also apply to previously unpriced usage.</p>
+    <button className="secondary-button" type="button" disabled={loading} onClick={async () => {
+      setLoading(true)
+      await refreshRates(true)
+      setLoading(false)
     }}>Refresh CostPerToken</button>
-    <small role="status">{feed}</small>
+    <small role="status">{loading ? 'Refreshing…' : status}</small>
     {model ? <>
       <label className="form-label">Model
         <select value={model} onChange={event => setSelected(event.target.value)}>
           {models.map(item => <option key={item.id} value={item.id}>{item.name ?? item.id}</option>)}
         </select>
       </label>
-      <RateForm key={model + feed} profile={profile} selected={model} update={price => {
+      <RateForm key={model} profile={profile} selected={model} update={price => {
         const prices = { ...profile.prefs.prices }
         delete prices[model]
         change({ ...profile.prefs, prices: price ? { ...prices, [model]: price } : prices })

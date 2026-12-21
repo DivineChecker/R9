@@ -15,7 +15,7 @@ export const initialWorkspace: Workspace = {
 export const useWorkspace = create<Workspace>(() => initialWorkspace)
 
 export const useRuntime = create<{
-  contextUsage?: { used: number; limit: number }; chatEpoch: number; taskId: string | null; testRun: TestRun | null; execution: number; pending: PendingRun[]; terminal: TermItem[]; log: LogItem[]; plan: PlanStep[]; stage: string; lastResult: RunResult | null;
+  chatEpoch: number; taskId: string | null; testRun: TestRun | null; execution: number; pending: PendingRun[]; terminal: TermItem[]; log: LogItem[]; plan: PlanStep[]; stage: string; lastResult: RunResult | null;
 }>(() => ({
   chatEpoch: 0, taskId: null, testRun: null, execution: 0, pending: [], terminal: [],
   log: [], plan: [], stage: '', lastResult: null,

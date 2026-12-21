@@ -1,5 +1,5 @@
 import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
-import { Fragment, type FormEvent, useEffect, useRef, useState } from 'react'
+import { Fragment, type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Thinking } from './Thinking'
 import { trackActivity, useActivity } from '../agent/activity'
 import { inactivityTimer } from '../agent/inactivity'
@@ -22,8 +22,7 @@ import { SSHLogin } from './SSHLogin'
 import { agentApproval, serialApprovals, subagentTarget } from '../agent/team/routing'
 import { agentLabel } from '../agent/team/types'
 import type { OpenAgentRouter } from '../agent/team/delegation'
-import { compactionWindow } from '../providers/limits'
-import { priceFor, refreshRates } from '../usage/pricing'
+import { priceFor, refreshRates, useRates } from '../usage/pricing'
 import { addEstimate } from '../usage/ledger'
 import { emptyUsage, enforceLimits, LimitReached, type BeforeSend } from '../agent/budget'
 import { newRun, saveAutopilot, updateRun, useAutopilot, type AutoRun, type RunStatus } from '../store/autopilot'
@@ -38,7 +37,7 @@ import { log, switchThread, switchVersion, useRuntime, useWorkspace } from '../s
 import { flushWorkspace, useProjects } from '../store/workspaceStorage'
 import { CHAT_OPTIONS_KEY, getSaved, setSaved } from '../store/storage'
 import { prepareAutopilotCheckpoint, saveAutopilotPause, startCheckpoint, useCheckpoints } from '../store/checkpoints'
-import { TaskEstimate } from './Usage'
+import { TaskEstimate, UsageProfiles } from './Usage'
 import { LineDiff, TaskChanges } from './Checkpoints'
 import { PendingFiles } from './PendingFiles'
 import { ChatHome } from './ChatHome'
@@ -62,6 +61,11 @@ export function App() {
   const [runSettings, setRunSettings] = useState(false)
   const checkpoints = useCheckpoints(state => state.tasks)
   const manager = useConnections(notify)
+  const feed = useRates(state => state.feed)
+  const usageProfiles = useMemo(() => manager.directory.profiles.map(profile => ({
+    id: profile.id, provider: profile.provider, label: displayName(profile),
+    model: profile.model, endpoint: profile.endpoint, prefs: profile.prefs,
+  })), [manager.directory.profiles, feed])
   useEffect(() => {
     void refreshRates()
     const timer = setInterval(() => void refreshRates(), 60000)
@@ -254,8 +258,12 @@ export function App() {
         controller.signal.throwIfAborted()
       }
 
-      // Share the startup fetch with a task submitted before pricing has loaded.
-      if (!priceFor({ ...destination, model: target.model })) await refreshRates()
+      // A spending cap needs rates before dispatch. Other tasks can display
+      // the estimate as soon as a slow catalog finishes loading.
+      if (!priceFor({ ...destination, model: target.model })) {
+        if (isAuto && (resume?.config ?? config).spendLimit !== undefined) await refreshRates()
+        else await Promise.race([refreshRates(), new Promise(resolve => setTimeout(resolve, 1500))])
+      }
       controller.signal.throwIfAborted()
       const updateElapsed = () => {
         if (!isAuto || controller.signal.aborted) return
@@ -284,7 +292,6 @@ export function App() {
             updateRun(streamId, { agents: live().agents?.map(row =>
               row.id === agent ? { ...row, tokens: row.tokens + diff } : row) })
           }
-          if (!agent && !previous) useRuntime.setState({ contextUsage: { used: estimate.input, limit: compactionWindow(profile) } })
           const secrets = [...keys, import.meta.env.VITE_ANTHROPIC_API_KEY ?? '']
           const target = { id: profile.id, provider: profile.provider, label: redact(displayName(profile), secrets), model: redact(profile.model, secrets) }
           useWorkspace.setState(state => ({ usage: {
@@ -387,7 +394,7 @@ export function App() {
       activeJob.current = null
       setJob('')
       setContinuingFrom(undefined)
-      useRuntime.setState({ taskId: null, stage: '', contextUsage: undefined })
+      useRuntime.setState({ taskId: null, stage: '' })
     }
   }
   function resumeRun() {
@@ -507,6 +514,7 @@ export function App() {
   return (
     <div className="home-shell">
       <DownloadContext.Provider value={downloads(keys, notify)}>
+      <UsageProfiles.Provider value={usageProfiles}>
       <ChatHome key={projectId} profile={{ ...destination, model: target.model }} options={options} setOptions={setOptions} draft={draft}
         setDraft={setDraft} send={send} compact={() => void agent('/compact')} stop={stop} job={job} runPanel={panel} pausedThread={run?.status === 'paused' ? run.thread : undefined}
         openLimits={() => setRunSettings(true)} previewKeys={keys} showSettings={showSettings}
@@ -592,6 +600,7 @@ export function App() {
         <div className="modal-actions">{job === 'autopilot' && <><button type="button" className="secondary-button" onClick={pause}>Pause</button>
           <button type="button" className="secondary-button" onClick={stop}>Stop</button></>}<button type="button" autoFocus className="secondary-button" onClick={() => approval.resolve(false)}>{approval.decline ?? 'Deny'}</button><button type="button" className={'primary-button ' + (approval.danger ? 'danger-button' : '')} onClick={() => approval.resolve(true)}>{approval.confirm}</button></div>
       </Modal>}
+      </UsageProfiles.Provider>
       </DownloadContext.Provider>
     </div>
   )

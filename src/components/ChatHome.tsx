@@ -1,7 +1,6 @@
 import type { Profile } from '../providers/types'
 import { ProjectMemory } from './ProjectMemory'
 import { Jobs } from './Jobs'
-import { ContextMeter } from './ContextMeter'
 import { account } from '../store/storage'
 import { SSHLogin } from './SSHLogin'
 import { useAccess } from '../access/session'
@@ -291,7 +290,6 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
       {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
       {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
     </div>}
-    <ContextMeter draft={draft} profile={profile} />
     <textarea ref={composer} aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
       placeholder={options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}

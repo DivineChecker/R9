@@ -94,8 +94,8 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
       if (headroom < -tolerance || output < 128) throw new LimitReached('Estimated spending limit reached. The next request would exceed the remaining budget.')
     }
 
-    const estimate = (i: number, o: number, estimatedTokens: number): Estimate =>
-      ({ input: i, output: o, estimatedTokens, cost: price ? estimateCost(price, i, o) : null })
+    const estimate = (i: number, o: number, estimatedTokens: number, quote = price): Estimate =>
+      ({ input: i, output: o, estimatedTokens, cost: quote ? estimateCost(quote, i, o) : null })
     const reservation = estimate(input, output, input + output)
     const tokensBefore = useWorkspace.getState().tokens
     function apply(attempt: Estimate, previous?: Estimate) {
@@ -122,7 +122,7 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
       }
       const out = meter?.output ?? (completed ? meter?.estimatedOutput : undefined) ?? output
       const final = estimate(meter?.input ?? input, out,
-        (meter?.input === undefined ? input : 0) + (meter?.output === undefined ? out : 0))
+        (meter?.input === undefined ? input : 0) + (meter?.output === undefined ? out : 0), price ?? priceFor(config)?.price)
       const { tokens, cost } = apply(final, reservation)
       const failure = tokens > limits.tokens
         ? 'The provider reported usage above the token limit. The run stopped before executing more tools.'

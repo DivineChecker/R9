@@ -1,3 +1,6 @@
+import { create } from 'zustand'
+import { providers } from '../../server/providers.mjs'
+
 // Rates are USD per million text tokens. Request charges are USD per request.
 export type ModelPrice = { input: number; output: number; request?: number }
 const million = 1_000_000
@@ -26,9 +29,13 @@ export function catalogPrice(value: unknown) {
   const perMillion = price.unit === 'per_million_tokens' && price.currency === 'USD'
   if (price.unit !== undefined && !perMillion && price.unit !== 'per_token') return
   const scale = perMillion ? 1 : million
-  const input = rate(perMillion ? price.input : price.prompt, scale)
-  const output = rate(perMillion ? price.output : price.completion, scale)
-  const request = price.request === undefined ? 0 : rate(price.request)
+  // Synthetic prefixes paid rates with a dollar sign. Keep the numeric
+  // validator strict for manual prices, unsupported currencies and units.
+  const usdRate = (value: unknown, multiplier = 1) =>
+    rate(typeof value === 'string' ? value.trim().replace(/^\$(?=\d|\.)/, '') : value, multiplier)
+  const input = usdRate(perMillion ? price.input : price.prompt, scale)
+  const output = usdRate(perMillion ? price.output : price.completion, scale)
+  const request = price.request === undefined ? 0 : usdRate(price.request)
   if (input === undefined || output === undefined || request === undefined) return
   return { input, output, ...(request ? { request } : {}) } satisfies ModelPrice
 }
@@ -50,11 +57,12 @@ export function modelPrice(prefs: { list: { id: string; price?: ModelPrice }[]; 
 }
 
 type Quote = ModelPrice | null
-let feed = new Map<string, Quote>()
+export const useRates = create(() => ({ feed: new Map<string, Quote>(), status: 'Loading CostPerToken…' }))
 let refresh: Promise<boolean> | undefined
 let nextRefresh = 0
 
-// Conflicting regions or providers must never silently select a cheaper offer.
+// Keep exact provider IDs separate from aliases. Some providers publish several
+// tiers under the same canonical key but only one has the actual API model ID.
 export function indexRates(rows: unknown) {
   const prices = new Map<string, Quote>()
   function add(id: string, price: ModelPrice) {
@@ -63,27 +71,37 @@ export function indexRates(rows: unknown) {
   }
   if (Array.isArray(rows)) for (const row of rows) {
     if (!Array.isArray(row)) continue
-    const [provider, model, router, input, output] = row
-    if (!provider || !model || ![provider, model, router].every(x => typeof x === 'string') || !validPrice({ input, output })) continue
-    add(provider + '\0' + model, { input, output })
-    add('*\0' + model, { input, output })
-    if (router && provider === 'openrouter') add('openrouter\0' + router, { input, output })
+    const [provider, model, router, input, output, canonical = ''] = row
+    if (!provider || !model || ![provider, model, router, canonical].every(x => typeof x === 'string') || !validPrice({ input, output })) continue
+    const price = { input, output }
+    for (const scope of [provider, '*']) {
+      add(scope + '\0' + model, price)
+      for (const alias of [model, router, canonical]) {
+        if (alias) add(scope + '\0alias\0' + alias.toLowerCase(), price)
+      }
+    }
+    if (router) add('openrouter\0alias\0' + router.toLowerCase(), price)
   }
   return prices
 }
 
 export async function refreshRates(force = false) {
-  if (!force && Date.now() < nextRefresh) return feed.size > 0
+  if (!force && Date.now() < nextRefresh) return useRates.getState().feed.size > 0
   refresh ??= (async () => {
     try {
-      const response = await fetch('/api/usage/prices', { redirect: 'error', credentials: 'same-origin', signal: AbortSignal.timeout(16000) })
+      const response = await fetch('/api/usage/prices', { redirect: 'error', credentials: 'same-origin', signal: AbortSignal.timeout(45000) })
       if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error()
-      const prices = indexRates(await response.json())
-      if (!prices.size) throw Error()
-      feed = prices
+      const feed = indexRates(await response.json())
+      if (!feed.size) throw Error()
+      const source = response.headers.get('X-Rev9-Price-Source')
+      const status = source === 'fallback' ? 'CostPerToken API request failed. Using public rates.' :
+        source === 'public' ? 'CostPerToken public rates loaded.' : 'CostPerToken API rates loaded.'
+      useRates.setState({ feed, status })
       nextRefresh = Date.now() + 3600000
       return true
     } catch {
+      useRates.setState({ status: useRates.getState().feed.size ? 'Refresh failed. Using cached rates.' :
+        'CostPerToken unavailable. Catalog and manual prices still apply.' })
       nextRefresh = Date.now() + 60000
       return false
     }
@@ -91,11 +109,17 @@ export async function refreshRates(force = false) {
   return refresh
 }
 
-export function priceFor(profile: { provider: string; model: string; prefs: Parameters<typeof modelPrice>[0] }, model = profile.model) {
+type PriceProfile = { provider: string; endpoint?: string; model: string; prefs: Parameters<typeof modelPrice>[0] }
+export function priceFor(profile: PriceProfile, model = profile.model) {
   const direct = modelPrice(profile.prefs, model)
   if (direct) return direct
-  const provider = profile.provider === 'gemini' ? 'google' : profile.provider
-  const key = (['custom', 'rev9'].includes(provider) ? '*' : provider) + '\0' + model
-  const price = feed.get(key)
+  const { feed } = useRates.getState()
+  const preset = profile.provider === 'custom'
+    ? Object.keys(providers).find(id => providers[id].base === profile.endpoint) ?? 'custom'
+    : profile.provider
+  const scope = ['custom', 'rev9'].includes(preset) ? '*' : preset === 'gemini' ? 'google-ai-studio' : preset
+  const exact = scope + '\0' + model
+  const alias = model.replace(/^(?:hf:|models\/)/i, '').toLowerCase()
+  const price = feed.has(exact) ? feed.get(exact) : feed.get(scope + '\0alias\0' + alias)
   if (price) return { price, from: 'CostPerToken' } as const
 }

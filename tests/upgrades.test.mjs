@@ -24,11 +24,11 @@ test('CostPerToken uses a fixed upstream, caches sanitized rates and rejects unc
   ] }] }
   assert.throws(() => priceTable({ ...data, units: 'per token' }))
   const key = 'private-fixture'
-  assert.equal((await priceResponse('')).status, 503)
   let count = 0
-  const send = async url => {
+  const send = async (url, init) => {
     assert.equal(url.origin + url.pathname, 'https://costpertoken.vercel.app/api/v1/prices')
-    assert.equal(url.searchParams.get('key'), key)
+    assert.equal(url.search, '')
+    assert.equal(init.headers.Authorization, 'Bearer ' + key)
     count++
     return Response.json(data)
   }
@@ -47,6 +47,43 @@ test('CostPerToken uses a fixed upstream, caches sanitized rates and rejects unc
   assert.equal(priceFor({ ...profile, provider: 'custom' }), undefined)
   profile.prefs.prices = { a: { input: 0, output: 0 } }
   assert.equal(priceFor(profile).from, 'Manual')
+})
+
+test('the public price file works without a key and after an API failure, with no credential forwarding', async () => {
+  for (const key of ['', 'fixture']) {
+    const { priceResponse } = await import('../server/prices.mjs?case=' + (key ? 'fallback' : 'public'))
+    const urls = []
+    const result = await priceResponse(key, async (url, init) => {
+      urls.push(url.pathname)
+      assert.equal(url.origin, 'https://costpertoken.vercel.app')
+      assert.equal(init.redirect, 'error')
+      if (url.pathname === '/api/v1/prices') return new Response('rejected', { status: 401 })
+      assert.equal(init.headers, undefined)
+      assert.equal(url.search, '')
+      return Response.json({ version: 1, units: 'USD per 1M tokens', models: [{ key: 'demo', offers: [
+        { provider: 'demo', input: 0, output: 4 },
+      ] }] })
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.headers.get('x-rev9-price-source'), key ? 'fallback' : 'public')
+    assert.deepEqual(urls, key ? ['/api/v1/prices', '/api/v1/prices.json'] : ['/api/v1/prices.json'])
+    assert.deepEqual(await result.json(), [['demo', 'demo', '', 0, 4, 'demo']])
+  }
+})
+
+test('CostPerToken matches gateway aliases and Google AI Studio without merging different prices', async t => {
+  const rows = [
+    ['google-ai-studio', 'gemini-example', '', 2, 4, 'gemini-example'],
+    ['demo', 'Example/Chat', 'org/chat', 1, 2, 'chat'],
+    ['demo', 'a', 'org/other', 1, 2, 'other'],
+    ['second', 'b', 'org/other', 2, 3, 'other'],
+  ]
+  t.mock.method(globalThis, 'fetch', async () => Response.json(rows))
+  assert.ok(await refreshRates(true))
+  const lookup = (model, provider = 'custom') => priceFor({ provider, model, prefs: { list: [] } })?.price
+  assert.equal(lookup('models/gemini-example', 'gemini').input, 2)
+  for (const id of ['org/chat', 'chat', 'hf:example/chat']) assert.deepEqual(lookup(id), { input: 1, output: 2 })
+  for (const id of ['org/other', 'other', 'chat-extra']) assert.equal(lookup(id), undefined)
 })
 
 test('a rejected context retries once with the goal and last exchange, never after streaming', async () => {

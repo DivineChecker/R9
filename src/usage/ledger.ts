@@ -1,4 +1,5 @@
-import { usd } from './pricing.ts'
+import { estimateCost, priceFor, usd } from './pricing.ts'
+import type { Profile } from '../providers/types.ts'
 
 export type Meter = { input?: number; output?: number; estimatedOutput?: number }
 export type Estimate = { input: number; output: number; estimatedTokens: number; cost: number | null }
@@ -33,16 +34,32 @@ export function addEstimate(task: TaskUsage | undefined, target: Pick<ProviderUs
   return { ...task, [id]: { ...next, provider: target.provider, label: target.label, model: target.model } }
 }
 
-export function summarizeUsage(tasks: Iterable<TaskUsage>) {
+export type UsageProfile = Pick<Profile, 'id' | 'provider' | 'label' | 'endpoint' | 'model' | 'prefs'>
+
+export function summarizeUsage(tasks: Iterable<TaskUsage>, profiles: UsageProfile[] = []) {
   const providers = new Map<string, { name: string; totals: Totals }>()
   let total = zero
-  for (const task of tasks) for (const entry of Object.values(task)) {
+  let repriced = false
+  for (const task of tasks) for (const [id, stored] of Object.entries(task)) {
+    let entry = stored
+    // The ledger aggregates per connection/model. A mixed row has no token
+    // breakdown for its unpriced portion, so never reprice that row.
+    if (stored.unpriced > 0 && stored.unpriced === stored.attempts && stored.cost === 0) {
+      const profile = profiles.find(p => p.provider === stored.provider && p.label === stored.label &&
+        JSON.stringify([p.id, p.provider, p.label, stored.model]) === id)
+      const price = profile && priceFor(profile, stored.model)?.price
+      if (price) {
+        const cost = estimateCost(price, stored.input, stored.output) + (stored.attempts - 1) * (price.request ?? 0)
+        entry = { ...stored, cost, unpriced: 0 }
+        repriced = true
+      }
+    }
     const name = entry.provider === 'custom' ? entry.label : entry.provider
     const existing = providers.get(name)?.totals ?? zero
     providers.set(name, { name, totals: sum(existing, entry) })
     total = sum(total, entry)
   }
-  return { total, providers: [...providers.values()].sort((a, b) => b.totals.cost - a.totals.cost || a.name.localeCompare(b.name)) }
+  return { total, repriced, providers: [...providers.values()].sort((a, b) => b.totals.cost - a.totals.cost || a.name.localeCompare(b.name)) }
 }
 
 export function costText(totals: Totals) {
