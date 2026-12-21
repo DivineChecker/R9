@@ -4,6 +4,7 @@ import { agentRoles } from '../agent/team/types'
 import { type Format, providers } from '../../server/providers.mjs'
 import { apiBase, HAS_REV9_ROUTE } from '../providers/connection'
 import { checkedProfile, displayName, enabled, newProfile, targetKey } from '../providers/directory'
+import { connectionDraft, keyTransfer, updateDraft, type ConnectionDraft, type ConnectionEdits } from '../providers/draft'
 import type { Connections } from '../providers/useConnections'
 import type { Profile, Role, Target } from '../providers/types'
 import { messageOf } from '../shared'
@@ -86,7 +87,10 @@ function Routing({ manager }: { manager: Connections }) {
 
 export function ProviderSettings({ manager, close, manage }: Props) {
   const { profiles } = manager.directory
-  const [config, setConfig] = useState<Profile | null>(null)
+  const [draft, setDraft] = useState<ConnectionDraft | null>(null)
+  const config = draft?.profile
+  const transfer = draft && keyTransfer(draft, profiles)
+  const [confirmed, setConfirmed] = useState('')
   const [pricing, setPricing] = useState('')
   const pricingProfile = profiles.find(profile => profile.id === pricing)
   const [routing, setRouting] = useState(false)
@@ -94,16 +98,25 @@ export function ProviderSettings({ manager, close, manage }: Props) {
   const [visible, setVisible] = useState(false)
   const [remove, setRemove] = useState('')
   function edit(profile: Profile | null) {
-    setConfig(profile)
+    setDraft(profile && connectionDraft(profile))
+    setConfirmed('')
     setError('')
     setVisible(false)
     setRemove('')
+  }
+  function change(edits: ConnectionEdits) {
+    if (!draft) return
+    setDraft(updateDraft(draft, edits))
+    setError('')
+    if ('provider' in edits || 'endpoint' in edits || 'key' in edits) setConfirmed('')
   }
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!config) return
     try {
-      manager.upsert(checkedProfile(config, profiles))
+      const profile = checkedProfile(config, profiles)
+      if (transfer && confirmed !== profile.endpoint) throw new Error('Confirm the new destination before sending this API key.')
+      manager.upsert(profile)
       edit(null)
     } catch (e) { setError(messageOf(e)) }
   }
@@ -155,39 +168,37 @@ export function ProviderSettings({ manager, close, manage }: Props) {
       </div>
     </div> : <form className="provider-form" onSubmit={submit}>
       <label className="form-label">Provider
-        <span className="provider-select"><select value={config.provider} onChange={event => {
-          const next = newProfile(event.target.value)
-          edit({ ...next, id: config.id })
-        }}>
+        <span className="provider-select"><select value={config.provider} onChange={event => change({ provider: event.target.value })}>
           {Object.entries(providers).map(([id, provider]) => <option key={id} value={id}>{provider.name}</option>)}
           <option value="custom">Custom endpoint</option>
         </select><ChevronDown size={16} /></span>
       </label>
-      <label className="form-label">Connection name<input value={config.label} maxLength={80} required onChange={e => setConfig({ ...config, label: e.target.value })} /></label>
-      <label className="form-label">API base URL<input type="url" required value={config.endpoint} placeholder="https://example.com/v1" onChange={e => {
-        setConfig({ ...config, endpoint: e.target.value, key: '', remember: false, useRelay: false })
-        setVisible(false)
-      }} /></label>
+      <label className="form-label">Connection name<input value={config.label} maxLength={80} required onChange={e => change({ label: e.target.value })} /></label>
+      <label className="form-label">API base URL<input type="url" required value={config.endpoint} placeholder="https://example.com/v1" onChange={e => change({ endpoint: e.target.value })} /></label>
       <label className="form-label">API key
         <span className="key-field"><input autoComplete="off" type={visible ? 'text' : 'password'} value={config.key} required
-          placeholder="Paste your API key" spellCheck={false} onChange={event => setConfig({ ...config, key: event.target.value })} />
+          placeholder="Paste your API key" spellCheck={false} onChange={event => change({ key: event.target.value })} />
           <IconButton title={visible ? 'Hide API key' : 'Show API key'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={17} /> : <Eye size={17} />}</IconButton>
         </span>
       </label>
-      <label className="check-label"><input type="checkbox" checked={config.remember} onChange={e => setConfig({ ...config, remember: e.target.checked })} />Keep key for this browser tab</label>
+      <label className="check-label"><input type="checkbox" checked={config.remember} onChange={e => change({ remember: e.target.checked })} />Keep key for this browser tab</label>
       <div className="settings-grid">
         <label className="form-label">API format
-          <span className="provider-select"><select value={config.format} onChange={event => setConfig({ ...config, format: event.target.value as Format })}>
+          <span className="provider-select"><select value={config.format} onChange={event => change({ format: event.target.value as Format })}>
             <option value="auto">Auto · by model</option>
             <option value="openai">OpenAI Chat</option>
             <option value="anthropic">Anthropic Messages</option>
           </select><ChevronDown size={15} /></span>
         </label>
         <label className="form-label">Execution retries<input type="number" min={0} max={3} required value={config.retries}
-          onChange={event => setConfig({ ...config, retries: Number(event.target.value) })} /></label>
+          onChange={event => change({ retries: Number(event.target.value) })} /></label>
       </div>
-      {relay && <label className="check-label"><input type="checkbox" checked={config.useRelay} onChange={e => setConfig({ ...config, useRelay: e.target.checked })} />Use workspace relay</label>}
+      {relay && <label className="check-label"><input type="checkbox" checked={config.useRelay} onChange={e => change({ useRelay: e.target.checked })} />Use workspace relay</label>}
       <p className="model-hint">Saving fetches models {relay && config.useRelay ? 'via the relay' : 'directly from the base URL'}. Changing the destination resets the catalog and routing for this connection.</p>
+      {transfer && <label className="check-label cp-warning">
+        <input type="checkbox" required checked={confirmed === transfer} onChange={event => setConfirmed(event.target.checked ? transfer : '')} />
+        <span style={{ overflowWrap: 'anywhere' }}>I trust <bdi>{transfer}</bdi> and want to send this API key there.</span>
+      </label>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         <button type="button" className="secondary-button" onClick={() => edit(null)}>Cancel</button>

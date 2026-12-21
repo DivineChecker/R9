@@ -10,6 +10,7 @@ registerHooks({
 })
 const { adapterFor, readResponse } = await import('../src/providers/messages.ts')
 const { newProfile, persistDirectory, loadDirectory, checkedProfile, targetKey, removeTargets, routeTarget } = await import('../src/providers/directory.ts')
+const { connectionDraft, updateDraft, keyTransfer } = await import('../src/providers/draft.ts')
 const { createRouter, ConsentDenied } = await import('../src/providers/router.ts')
 const { providerFailure, ProviderError } = await import('../src/providers/errors.ts')
 const { relayRev9 } = await import('../server/rev9.mjs')
@@ -270,6 +271,57 @@ test('credentials echoed across arbitrary chunk boundaries cannot be shown or us
   assert.equal(reply.text, 'text [redacted] end')
   assert.equal(reply.blocks[0].text, reply.text)
   await assert.rejects(parse(p, stream([delta({tool_calls: [{id:'x', function:{name:'writeFile', arguments:JSON.stringify({content:p.key})}}]}, 'tool_calls')])), /credential/)
+})
+
+test('editing URL, key and provider in any order preserves other connection fields', () => {
+  const start = newProfile('custom')
+  const values = { label: 'My gateway', key: 'fixture', remember: true, retries: 1, format: 'anthropic' }
+  let draft = updateDraft(connectionDraft(start), values)
+  for (const endpoint of ['h', 'https://', 'https://gateway.example/v1', '', 'https://other.example/v1']) {
+    draft = updateDraft(draft, { endpoint })
+    assert.deepEqual(draft.profile, { ...start, ...values, endpoint })
+  }
+  const edited = updateDraft(draft, { key: 'replacement' })
+  assert.equal(edited.profile.endpoint, draft.profile.endpoint)
+  for (const provider of ['anthropic', 'openai', 'custom']) {
+    draft = updateDraft(draft, { provider })
+    assert.deepEqual(draft.profile, { ...start, ...values, endpoint: 'https://other.example/v1', provider })
+  }
+  assert.equal(start.key, '')
+  assert.equal(start.endpoint, '')
+})
+
+test('untouched defaults follow presets, explicit choices and saved overrides survive switches', () => {
+  const first = connectionDraft(newProfile('openrouter'))
+  const second = updateDraft(first, { provider: 'anthropic' })
+  assert.equal(second.profile.endpoint, 'https://api.anthropic.com/v1')
+  assert.equal(second.profile.label, 'Anthropic')
+  assert.equal(second.profile.format, 'anthropic')
+  const manual = updateDraft(second, { format: 'openai', useRelay: false })
+  const next = updateDraft(updateDraft(manual, { provider: 'openai' }), { provider: 'anthropic' })
+  assert.equal(next.profile.format, 'openai')
+  assert.equal(next.profile.useRelay, false)
+  const saved = connectionDraft({ ...second.profile, label: 'Gateway', endpoint: 'https://test.example/v1', format: 'auto' })
+  const custom = updateDraft(saved, { provider: 'custom' }).profile
+  assert.equal(custom.label, 'Gateway')
+  assert.equal(custom.endpoint, 'https://test.example/v1')
+  assert.equal(custom.format, 'auto')
+})
+
+test('carried credentials need confirmation at a new normalized base, including provider switches', () => {
+  const original = profile('openai')
+  const draft = connectionDraft(original)
+  const edit = edits => keyTransfer(updateDraft(draft, edits), [original])
+  assert.equal(edit({ endpoint: original.endpoint + '/models' }), '')
+  assert.equal(edit({ format: 'auto' }), '')
+  assert.equal(edit({ endpoint: 'https://' }), '')
+  assert.equal(edit({ endpoint: 'https://second.example/v1/messages' }), 'https://second.example/v1')
+  assert.equal(edit({ provider: 'anthropic' }), 'https://api.anthropic.com/v1')
+  const changed = updateDraft(draft, { endpoint: 'https://second.example/v1' })
+  assert.equal(keyTransfer(updateDraft(changed, { key: 'replacement' }), [original]), '')
+  assert.equal(keyTransfer(updateDraft(changed, { key: original.key }), [original]), changed.profile.endpoint)
+  const fresh = updateDraft(connectionDraft(newProfile('openai')), { key: 'fresh' })
+  assert.equal(keyTransfer(updateDraft(fresh, { provider: 'anthropic' }), []), 'https://api.anthropic.com/v1')
 })
 
 test('custom URL and format survive reload, invalid URLs are rejected, direct requests never use the relay', async () => {

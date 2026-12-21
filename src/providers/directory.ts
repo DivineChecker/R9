@@ -5,12 +5,18 @@ import { allModels, normalizeModels, storedModels } from './catalog'
 import { apiBase, containsKey, HAS_REV9_ROUTE, initialConnection, providerName } from './connection'
 import type { Directory, Profile, Routing, Target } from './types'
 
-export function newProfile(provider: string): Profile {
+export function providerDefaults(provider: string) {
   const preset = providers[provider]
   return {
-    id: uid(), provider, label: preset?.name ?? 'Custom', endpoint: preset?.base ?? '',
-    format: preset?.format ?? 'openai', model: '', key: '', remember: false, retries: 3,
-    useRelay: !!preset && HAS_REV9_ROUTE, prefs: { list: [], manual: [], hidden: [], model: '' },
+    label: preset?.name ?? 'Custom', endpoint: preset?.base ?? '',
+    format: preset?.format ?? 'openai', useRelay: !!preset && HAS_REV9_ROUTE,
+  }
+}
+
+export function newProfile(provider: string): Profile {
+  return {
+    id: uid(), provider, ...providerDefaults(provider), model: '', key: '', remember: false, retries: 3,
+    prefs: { list: [], manual: [], hidden: [], model: '' },
   }
 }
 
