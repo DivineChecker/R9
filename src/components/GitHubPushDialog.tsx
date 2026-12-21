@@ -1,5 +1,6 @@
 import { GitPullRequest, Upload } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
+import { verifyPush } from '../github/verify'
 import { fineGrainedToken, githubApi } from '../github/api'
 import { openReviewedPullRequest, preparePush, pushReviewed, type PushedBranch, type PushReview } from '../github/push'
 import type { GitHubSource } from '../github/repository'
@@ -15,6 +16,7 @@ import { Modal } from './common'
 export function GitHubPushDialog({ source, close, keys, busy }: {
   source: GitHubSource; close: () => void; keys: string[]; busy: boolean
 }) {
+  const [checks, setChecks] = useState<number | null>(null)
   const [branch, setBranch] = useState('')
   const [message, setMessage] = useState('')
   const [secret, setSecret] = useState('')
@@ -41,13 +43,14 @@ export function GitHubPushDialog({ source, close, keys, busy }: {
       await assertWorkspaceCurrent()
       const plan = await preparePush(githubApi(source, token, signal), source, snapshot, branch, message, credentials)
       signal.throwIfAborted()
+      setChecks(null)
       setReview(plan)
       setPath(plan.changes[0]?.path ?? '')
     })
   }
 
   function publish() {
-    if (!review || stale || !review.changes.length || busy) return
+    if (checks === null || !review || stale || !review.changes.length || busy) return
     void operation.run(async signal => {
       await assertWorkspaceCurrent()
       if (useWorkspace.getState().files !== review.files || useWorkspace.getState().github !== source)
@@ -103,11 +106,19 @@ export function GitHubPushDialog({ source, close, keys, busy }: {
             before: activeFile.before === null ? null : redactKnownCredentials(activeFile.before, credentials),
           }} />}
         </> : <p className="modal-copy">No eligible changes to push.</p>}
+        {review.changes.length > 0 && <div>
+          <button className="secondary-button" type="button" disabled={operation.running || !!stale || busy} onClick={() => {
+            setChecks(null)
+            void operation.run(async signal => setChecks(await verifyPush(review, signal)))
+          }}>Check reviewed files</button>
+          <p className="modal-copy" role="status">{checks === null ? 'Run discovered sandbox tests on the reviewed files before pushing.' :
+            checks ? checks + ' test files passed on the reviewed snapshot.' : 'No sandbox tests discovered. This push is unverified.'}</p>
+        </div>}
         <SkippedGitHubFiles entries={review.excluded} title="Excluded changes" />
         <div className="modal-actions">
           <button type="button" className="secondary-button" disabled={operation.running} onClick={() => { operation.clearError(); setReview(null) }}>Back</button>
-          <button type="button" className="primary-button" disabled={operation.running || !!stale || busy || !review.changes.length}
-            onClick={publish}><Upload size={15} />Approve and push</button>
+          <button type="button" className="primary-button" disabled={checks === null || operation.running || !!stale || busy || !review.changes.length}
+            onClick={publish}><Upload size={15} />{checks === 0 ? 'Push without tests' : 'Approve and push'}</button>
         </div>
       </> : <form onSubmit={prepare} autoComplete="off">
         {dirty && <p className="modal-copy">Save editor drafts to include them in the diff.</p>}

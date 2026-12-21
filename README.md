@@ -92,6 +92,12 @@ Send `/compact` on its own or choose **+ → Compact context** when the agent is
 
 Code, Ask, Plan and Autopilot also summarize older turns automatically when the estimated chat size reaches 60% of the model input window. The current goal stays in the request. For models with no published limit, Rev9 uses 32,768 tokens as a working estimate. Long tool outputs are shortened oldest first when space is tight. Summary calls use normal provider consent, tokens and usage billing. Compaction cannot increase the provider's limit or reset a task budget.
 
+The context meter estimates chat and draft size when idle and the outgoing request size during a task. Rev9 removes repeated identical reads from requests. If a provider rejects the context before streaming text, Rev9 retries once with the goal, latest exchange and reduced output allowance. Use `searchCode` for bounded, numbered excerpts with definitions first.
+
+Use **+ → Project memory** for project decisions and conventions that should survive chat switches and compaction. Review any replacement proposed by an agent. Notes live in this browser's project storage and are included in prompts to approved models. Keep secrets out of notes.
+
+After a full successful run of discovered tests, open **Checkpoints** in the same chat to review and restore the last passing snapshot. A failed run leaves the previous passing snapshot intact.
+
 ## Usage estimates and prices
 
 Rev9 supports a combined context window of up to 1,000,000 tokens and up to 128,000 output tokens per coding or chat response. Input, including tool data and chat history, uses space in that window. Smaller model limits, remaining task budgets and timeouts still apply. Refresh the model list to load provider limits. The default total budget for new tasks is 2,000,000 tokens across all calls. Existing saved budgets are preserved. Adjust **Total tokens** in Autopilot settings if needed.
@@ -99,6 +105,10 @@ Rev9 supports a combined context window of up to 1,000,000 tokens and up to 128,
 After a task finishes, expand **Task estimate** under the reply for a token and cost breakdown by provider. The row stays hidden while that task is running, paused or being continued. Open **Workspace → ⋯ → Usage estimates** to see totals for the current project. Planning, context summaries, fallback attempts, and model calls made during coding are included. Older usage without recorded provider attribution appears separately.
 
 Open **Connections → Pricing** on a connection to see catalog rates or enter manual USD rates per million input and output tokens. A request fee is optional. Rev9 uses compatible catalog pricing when supplied and saves the applied estimate with each task. An unpriced request is marked separately from any known dollar subtotal.
+
+For automatic fallback pricing, configure `COSTPERTOKEN_API_KEY` on the server. The Weeny server also accepts a private `costpertoken-key` file under `WEENY_DATA_DIR`. Never put the key in a Vite client variable. The server requests only the CostPerToken price table, caches it for an hour and returns model identifiers and USD rates through `/api/usage/prices`. Static-only hosting needs a backend for this endpoint.
+
+Rev9 uses the provider catalog first, then manual rates, then an exact CostPerToken match. Custom gateways require a model ID with unambiguous rates. Use **Refresh CostPerToken** in Pricing to check access and enter a manual rate if the gateway uses an alias. New estimates use separate input and output rates per million tokens. Existing task estimates stay unchanged.
 
 Set an optional **Estimated spending limit (USD)** in Autopilot settings. Autopilot checks each model attempt, caps output to fit the remaining estimate, and stops when a price is missing or there is too little budget for the next request. A zero-dollar cap permits explicitly free models. The cap applies to the task and carries through pauses and resumes. Provider-reported tokens replace reservations when available, and interrupted requests can retain reserved estimates. Provider billing may differ because of tokenization, caching, reasoning, tier pricing, and fees.
 
@@ -179,6 +189,24 @@ npx --yes weeny-cloud@0.19.2 login
 npx --yes weeny-cloud@0.19.2 push . rev9-studio-terminal --build "npm ci && npm run build && docker build -t rev9-workspace:2026-12 server/terminal" --health "curl -fsS http://127.0.0.1:3019/health" -- node server/terminal/server.mjs
 npx --yes weeny-cloud@0.19.2 ssh "weeny expose rev9-studio-terminal 3019 --private"
 ```
+
+### Update a private deployment and enable pricing
+
+On the existing Weeny host, run the following from your checkout.
+
+```sh
+git switch main && git pull --ff-only origin main && bash server/terminal/deploy-update.sh
+```
+
+Enter the CostPerToken key at the hidden prompt or press Enter to keep the existing setting. This uses `weeny env`, rebuilds the app and the workspace image when Docker is available, and checks the server health. Keep the existing owner and origin configuration.
+
+### Background jobs
+
+On the private Weeny deployment, open **+ → Background jobs**. Select saved files and run an npm build, npm test, Node test discovery, Python unittest discovery or TypeScript check. The container runs offline for up to three minutes. It has Node, npm, Python, TypeScript and Vite. Additional project dependencies must be available in the image. The copy limit is 300 files and 2 MB. Code and Autopilot can request a build with separate approvals to run it and share output.
+
+For a review or patch proposal, choose a built-in provider using the hosted relay and select up to 150 KB of text. This sends one billed request with up to 4,096 output tokens. Its usage appears with the job, separate from interactive task budgets. Read the proposal before applying edits. Interactive agent runs still need an open tab for approvals.
+
+Once a job starts you can close the tab. Reopen Background jobs under the same Weeny account to see results or cancel a job. One job runs per account at a time. Up to twelve results are retained in server memory for one hour or until restart. Clear old results to free space.
 
 ### Set up private team access
 
@@ -306,7 +334,7 @@ Open **Projects → Import from GitHub** and enter a GitHub repository and branc
 
 For the GitHub fine-grained token, select the single repository. Grant **Contents** read access for importing or read and write for pushing. Add **Pull requests** read and write only if you want to open a pull request from Rev9. The token is sent directly to GitHub's API and is cleared when its dialog closes.
 
-Save your edits and open **Workspace → Workspace menu → Push to GitHub**. Enter a new branch name and commit message. Review the diff, including any exclusions, then select **Approve and push**. Rev9 creates one commit on a brand-new branch. It rechecks the default branch and rejects existing branch names. The imported branch must still point to the original commit when you approve. Skipped remote files stay in the Git tree. Credentials, binaries, conflicting paths, and GitHub Actions workflow changes are excluded from pushes.
+Save your edits and open **Workspace → Workspace menu → Push to GitHub**. Enter a new branch name and commit message. Review the diff, including any exclusions, then select **Check reviewed files**. This runs discovered sandbox tests against the imported baseline plus eligible changes. Fix failures before pushing. If no tests are found, Rev9 labels the push unverified. Select **Approve and push** or explicitly choose **Push without tests**. Imported projects also have a **+ → Review and push** shortcut. Rev9 creates one commit on a brand-new branch. It rechecks the default branch and rejects existing branch names. The imported branch must still point to the original commit when you approve. Skipped remote files stay in the Git tree. Credentials, binaries, conflicting paths, and GitHub Actions workflow changes are excluded from pushes.
 
 Once the new branch is confirmed, you can enter a pull request title and description and select **Open pull request**. The pull request targets the imported branch.
 

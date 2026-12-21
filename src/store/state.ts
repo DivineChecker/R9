@@ -15,7 +15,7 @@ export const initialWorkspace: Workspace = {
 export const useWorkspace = create<Workspace>(() => initialWorkspace)
 
 export const useRuntime = create<{
-  chatEpoch: number; taskId: string | null; testRun: TestRun | null; execution: number; pending: PendingRun[]; terminal: TermItem[]; log: LogItem[]; plan: PlanStep[]; stage: string; lastResult: RunResult | null;
+  contextUsage?: { used: number; limit: number }; chatEpoch: number; taskId: string | null; testRun: TestRun | null; execution: number; pending: PendingRun[]; terminal: TermItem[]; log: LogItem[]; plan: PlanStep[]; stage: string; lastResult: RunResult | null;
 }>(() => ({
   chatEpoch: 0, taskId: null, testRun: null, execution: 0, pending: [], terminal: [],
   log: [], plan: [], stage: '', lastResult: null,
@@ -32,12 +32,12 @@ export const terminal = (text: string, kind: TermItem['kind'] = 'stdout') => use
 }))
 
 function blankChat() {
-  return { chat: [], memory: '', summarized: 0, files: {}, folders: [], active: '', github: undefined }
+  return { chat: [], memory: '', summarized: 0, files: {}, folders: [], active: '', github: undefined, lastPassing: undefined }
 }
 
 function archive(state: Workspace, filesOnly = false): Thread | undefined {
-  const { files, folders, active, github, chat, memory, summarized } = state
-  const tree = { files, folders, active, github }
+  const { files, folders, active, github, chat, memory, summarized, lastPassing } = state
+  const tree = { files, folders, active, github, ...(lastPassing && { lastPassing }) }
   if (chat.length && !filesOnly) return { chat, memory, summarized, tree }
   if (Object.keys(files).length || folders.length || github)
     return { chat: [], memory: '', summarized: 0, tree, fileId: uid() }
@@ -83,7 +83,7 @@ export function switchThread(id?: string) {
   if (previous) threads.unshift(previous)
   const { files, folders, active, github } = target?.tree ?? blankChat()
   const { chat, memory, summarized } = target ?? blankChat()
-  useWorkspace.setState({ files, folders, active, github, threads, chat, memory, summarized })
+  useWorkspace.setState({ files, folders, active, github, threads, chat, memory, summarized, lastPassing: target?.tree?.lastPassing })
   clearConversationActivity()
 }
 

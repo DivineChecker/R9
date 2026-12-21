@@ -1,3 +1,4 @@
+import { jobQueue, presets } from './jobs.mjs'
 import { LoginError, makeTemporarySSH } from './temporary-ssh.mjs'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -85,6 +86,7 @@ function httpsOrigin(origin) {
 
 export function attachTerminal(server, { origin, identify, runtimeFor, ssh, cloudFor, clock = Date.now }) {
   const configured = httpsOrigin(origin) && typeof identify === 'function'
+  const jobs = jobQueue()
   const sessions = new Map()
   const limits = new Map()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536, perMessageDeflate: false })
@@ -164,6 +166,21 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
         return reply(200, info(next))
       }
       if (!session) return fail(401, 'Reopen the terminal to start a session.')
+      if (path === '/jobs' || path === '/jobs/start' || path === '/jobs/cancel') {
+        const body = await readJson(req, path === '/jobs/start' ? 2_850_000 : 256)
+        if (!live(session)) return fail(401, 'Session expired.')
+        if (path === '/jobs') return reply(200, { jobs: jobs.list(user.id) })
+        if (path === '/jobs/cancel') return reply(200, { canceled: jobs.cancel(user.id, body.id) })
+        if (!consume(user.id, 'jobs', 6)) return fail(429, 'Too many jobs. Wait a minute.')
+        if (!validCopy(body.files) || (body.kind !== 'agent' && !Object.hasOwn(presets, body.kind)))
+          return fail(400, 'Choose a supported job and valid saved files.')
+        if (body.kind === 'agent' && (typeof body.model !== 'string' || body.model.length > 240 ||
+            typeof body.provider !== 'string' || body.provider.length > 50 ||
+            body.files.reduce((size, file) => size + file.data.length, 0) > 200000))
+          return fail(400, 'Choose a model and up to 150 KB of text for a background task.')
+        try { return reply(202, jobs.start(user.id, body)) }
+        catch { return fail(409, 'A job is running or the queue is full. Finish or clear old jobs first.') }
+      }
       if (path === '/verify') {
         session.lastVerified = clock()
         return reply(200, info(session))
@@ -330,6 +347,7 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
   }
 
   server.once('close', () => {
+    jobs.close()
     clearInterval(sweep)
     for (const session of sessions.values()) end(session)
     for (const client of wss.clients) client.terminate()

@@ -5,6 +5,7 @@ import type { Approve } from '../agent/types'
 import { apiBase, viaRelay } from './connection'
 import { displayName, routeTarget, targetKey } from './directory'
 import { compactionWindow } from './limits'
+import { contextRejection, recoverPayload } from './recovery'
 import { ProviderError } from './errors'
 import { sendMessage } from './messages'
 import type { Payload } from './adapters/shared'
@@ -62,6 +63,7 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
     const unique = order.filter((p, i) => order.findIndex(other => targetKey(other) === targetKey(p)) === i)
     const start = unique.findIndex(item => targetKey(item) === targetKey(current.get(role) ?? unique[0]))
     let retried = false
+    let recovered = false
     for (let index = start; index < unique.length; index++) {
       signal.throwIfAborted()
       const config = routeTarget(directory, unique[index])
@@ -70,9 +72,10 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
       report(role + ' · ' + displayName(config) + ' · ' + config.model)
       const attempt = beforeSend?.(config, payload, scoped?.agent)
       let completed = false
+      let streamed = false
       let meter: Meter = {}
       try {
-        const result = await send(config, attempt?.payload ?? payload, signal, onText, value => { meter = value }, progress)
+        const result = await send(config, attempt?.payload ?? payload, signal, delta => { streamed = true; onText(delta) }, value => { meter = value }, progress)
         completed = true
         if (attempt && meter.output === undefined)
           meter.estimatedOutput = Math.ceil(new TextEncoder().encode(JSON.stringify(result.replay.message)).length / 3)
@@ -81,6 +84,15 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
         return result
       } catch (error) {
         signal.throwIfAborted()
+        if (!recovered && !streamed && contextRejection(error)) {
+          recovered = true
+          rollback()
+          payload = recoverPayload(attempt?.payload ?? payload)
+          if (error instanceof ProviderError && error.status && !Object.keys(meter).length) meter = { input: 0, output: 0 }
+          report('Context limit reached · Retrying once with a shorter history')
+          index--
+          continue
+        }
         if (!(error instanceof ProviderError) || !error.retryable) throw error
         const retry = index + 1 >= unique.length
         if (retry && (!scoped || error.status !== 429 || retried)) throw error

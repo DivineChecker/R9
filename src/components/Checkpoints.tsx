@@ -5,7 +5,7 @@ import { useCheckpoints } from '../store/checkpoints'
 import { log, useRuntime, useWorkspace } from '../store/state'
 import { assertWorkspaceCurrent, flushWorkspace } from '../store/workspaceStorage'
 import type { Chat } from '../store/types'
-import { CHECKPOINT_LIMIT, type Checkpoint, type FileChange, contentAt, planRevert } from '../workspace/checkpoints'
+import { compareTask, CHECKPOINT_LIMIT, type Checkpoint, type FileChange, contentAt, planRevert } from '../workspace/checkpoints'
 import { lineDiff } from '../workspace/lineDiff'
 import { binary } from '../workspace/content'
 import { StorageWarning } from './WorkspaceStorage'
@@ -180,6 +180,10 @@ export function CheckpointHistory({ busy, close }: { busy: boolean; close: () =>
     return labels
   }, [chat, versions])
   const tasks = history.filter(item => titles.has(item.id))
+  const workspace = useWorkspace()
+  const passing = workspace.lastPassing
+  const delta = useMemo(() => passing && compareTask('last-passing', passing.created, 'completed', passing, workspace),
+    [passing, workspace.files, workspace.folders])
   const current = tasks.find(item => item.id === selected)
   return <Modal title="Task checkpoints" close={close}>
       <div className="cp-history-body">
@@ -189,6 +193,11 @@ export function CheckpointHistory({ busy, close }: { busy: boolean; close: () =>
           <h3>{titles.get(current.id) ?? 'Agent task'}</h3>
           <TaskChanges key={current.id} task={current} busy={busy} expanded />
         </> : <>
+          {delta && <div>
+            <h3>Last passing tests · {new Date(delta.created).toLocaleString()}</h3>
+            <p className="modal-copy">Review changes since all discovered tests passed. Reverting restores that snapshot.</p>
+            <TaskChanges key={delta.created} task={delta} busy={busy} expanded />
+          </div>}
           <p className="modal-copy">Checkpoints for this chat from the last {CHECKPOINT_LIMIT} project tasks.</p>
           {!tasks.length && <p className="cp-empty">{loading ? 'Loading checkpoints…' : 'No checkpoints yet. Send a task to get started.'}</p>}
           {tasks.map(task => <button key={task.id} className="cp-history-item" type="button" onClick={() => setSelected(task.id)}>

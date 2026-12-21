@@ -1,10 +1,11 @@
+import { dedupeReads } from '../providers/recovery'
 import { compactToolResults } from './context'
 import { useWorkspace } from '../store/state'
 import { compactionWindow, modelLimits } from '../providers/limits'
 import { adapterFor } from '../providers/messages'
 import type { Payload } from '../providers/adapters/shared'
 import type { Profile } from '../providers/types'
-import { estimateCost, modelPrice } from '../usage/pricing'
+import { estimateCost, priceFor } from '../usage/pricing'
 import type { Estimate, Meter } from '../usage/ledger'
 
 export const limitFields = {
@@ -37,6 +38,7 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
     const cap = modelLimits(config)
     const size = (candidate: Payload) => 128 + Math.ceil(new TextEncoder().encode(
       JSON.stringify(adapterFor(config).body(config, candidate))).length / 3)
+    payload = { ...payload, messages: dedupeReads(payload.messages) }
     let input = size(payload)
     const reserve = Math.min(payload.max_tokens, cap.output, Math.floor(cap.context / 4))
     const available = Math.min(cap.input, cap.context - reserve)
@@ -81,7 +83,7 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
       throw new LimitReached('The latest request exceeds the model context window. Reduce attached content or choose a larger model.')
     let output = Math.min(payload.max_tokens, cap.output, cap.context - input, limits.tokens - usage.tokens - input)
     if (output < 128) throw new LimitReached('Token limit reached. The next request would exceed the remaining budget.')
-    const price = modelPrice(config.prefs, config.model)?.price
+    const price = priceFor(config)?.price
     const unpriced = usage.unpriced ?? (usage.cost === undefined ? usage.rounds : 0)
     if (spendLimit !== undefined) {
       if (!Number.isFinite(spendLimit) || spendLimit < 0) throw new LimitReached('Enter a valid estimated spending limit in Autopilot settings.')

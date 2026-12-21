@@ -204,8 +204,10 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const messages = (value: unknown) => Array.isArray(value) && value.every(message => object(message) &&
   typeof message.id === 'string' && (message.role === 'user' || message.role === 'assistant') && typeof message.text === 'string')
-function validTree(tree: unknown) {
+function validTree(tree: unknown): boolean {
   return object(tree) && typeof tree.active === 'string' &&
+    (tree.lastPassing === undefined || (object(tree.lastPassing) && count(tree.lastPassing.created) &&
+      tree.lastPassing.lastPassing === undefined && validTree(tree.lastPassing))) &&
     (tree.github === undefined || validGitHubSource(tree.github)) &&
     object(tree.files) && Object.values(tree.files).every(content => typeof content === 'string') &&
     Array.isArray(tree.folders) && tree.folders.every(folder => typeof folder === 'string')
@@ -221,6 +223,7 @@ function validWorkspace(value: unknown): value is Workspace {
     (value.chatVersions === undefined || (object(value.chatVersions) && Object.entries(value.chatVersions).every(([id, versions]) =>
       object(versions) && count(versions.index) && Array.isArray(versions.others) && versions.index <= versions.others.length &&
       versions.others.every((item: unknown) => object(item) && thread(item) && Array.isArray(item.chat) && item.chat[0]?.id === id)))) &&
+    (value.projectNotes === undefined || typeof value.projectNotes === 'string' && value.projectNotes.length <= 6000) &&
     (value.usage === undefined || validUsageLedger(value.usage)) &&
     (value.titles === undefined || (object(value.titles) && Object.values(value.titles).every(title => typeof title === 'string'))) &&
     Array.isArray(value.threads) && value.threads.every(item => object(item) && thread(item)) &&

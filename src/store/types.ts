@@ -16,6 +16,8 @@ export type TermItem = { id: string; text: string; kind: 'command' | 'stdout' | 
 
 export type Workspace = {
   files: FilesMap; folders: string[]; active: string
+  lastPassing?: { files: FilesMap; folders: string[]; active: string; created: number }
+  projectNotes?: string
   skills?: Skill[]
   autoSkills?: boolean
   usage?: UsageLedger
@@ -25,5 +27,5 @@ export type Workspace = {
   threads: Thread[]; chat: Chat[]; memory: string; summarized: number; tokens: { input: number; output: number }
 }
 
-export type ChatTree = Pick<Workspace, 'files' | 'folders' | 'active' | 'github'>
+export type ChatTree = Pick<Workspace, 'files' | 'folders' | 'active' | 'github' | 'lastPassing'>
 export type Thread = { chat: Chat[]; memory: string; summarized: number; tree?: ChatTree; fileId?: string }

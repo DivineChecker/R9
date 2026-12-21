@@ -106,6 +106,10 @@ test('origin and Weeny identity guard the shell and workspace copy until sign-in
   assert.match(setCookie, /^__Host-rev9-shell=.+; Path=\//)
   const headers = { ...jsonHeaders, Cookie: setCookie.split(';')[0] }
   await assert.rejects(once(shell({ ...headers, Origin: 'https://other.invalid' }), 'open'), /403/)
+  assert.equal((await post('/jobs', {})).status, 401)
+  assert.deepEqual(await (await post('/jobs', {}, headers)).json(), { jobs: [] })
+  assert.equal((await post('/jobs/start', { kind: 'node', files: [{ path: '../escape', data: 'YQ==' }] }, headers)).status, 400)
+  assert.equal((await post('/jobs/start', { kind: 'shell', files: [{ path: 'a', data: 'YQ==' }] }, headers)).status, 400)
   const ws = shell(headers)
   await once(ws, 'open')
   assert.equal(started, 1)

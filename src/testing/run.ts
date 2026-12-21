@@ -2,7 +2,7 @@ import { execute } from '../sandbox/runner'
 import { messageOf } from '../shared'
 import { useRuntime, useWorkspace } from '../store/state'
 import { useProjects } from '../store/workspaceStorage'
-import { clipOutput, type TestFile, type TestResult } from './discovery'
+import { discoverTests, clipOutput, type TestFile, type TestResult } from './discovery'
 import type { FileTree } from '../workspace/writes'
 
 export type TestRun = {
@@ -47,6 +47,10 @@ export async function runTests(tests: TestFile[]) {
       }
       publish({ results: { ...run.results, [test.path]: result }, done: run.done + 1 })
     }
+    const current = useWorkspace.getState()
+    if (!controller.signal.aborted && current.files === files && current.folders === folders &&
+      discoverTests(files).every(test => run.results[test.path]?.status === 'passed'))
+      useWorkspace.setState({ lastPassing: { files, folders, active: current.active, created: Date.now() } })
   } finally {
     active = undefined
     publish({ current: null, running: false })

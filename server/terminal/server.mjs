@@ -1,3 +1,4 @@
+import { priceResponse } from '../prices.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -18,6 +19,8 @@ const root = fileURLToPath(new URL('../../dist/client/', import.meta.url))
 const port = Number(process.env.REV9_TERMINAL_PORT ?? '3019')
 const origin = process.env.REV9_TERMINAL_ORIGIN ?? ''
 const configDir = process.env.WEENY_DATA_DIR
+const priceKey = process.env.COSTPERTOKEN_API_KEY?.trim() || (configDir && await readFile(resolve(configDir, 'costpertoken-key'), 'utf8').then(s => s.trim(), () => ''))
+delete process.env.COSTPERTOKEN_API_KEY
 const owner = email(process.env.REV9_OWNER_EMAIL)
 const identify = weenyIdentity(owner, process.env.REV9_FREESTYLE_USERS)
 const runtimeFor = id => makeDockerRuntime(id, id === 'owner' ? process.env.REV9_TERMINAL_NETWORK : 'none')
@@ -66,6 +69,12 @@ const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, 
     if (!user && url.pathname !== '/internal/web/read') {
       res.writeHead(owner ? 403 : 503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
         .end(owner ? 'Sign in at the private Weeny URL.' : 'Set REV9_OWNER_EMAIL to the original owner’s Weeny sign-in email before sharing Studio.')
+      return
+    }
+    if (url.pathname === '/api/usage/prices' && req.method === 'GET') {
+      const rates = await priceResponse(priceKey)
+      res.writeHead(rates.status, Object.fromEntries(rates.headers))
+      res.end(await rates.text())
       return
     }
     if (await terminal.route(req, res, url.pathname)) return

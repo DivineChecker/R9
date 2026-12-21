@@ -4,7 +4,7 @@ import { unpack } from './content.ts'
 import { cleanPath, nameOf } from './paths.ts'
 
 const credentialPath = /(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_(?:rsa|ecdsa|ed25519)|credentials(?:\.json)?|[^/]+\.(?:pem|p12|pfx|key))$/i
-const credentialToken = /(?:\bsk-(?:ant-|proj-|or-)?[a-zA-Z0-9_-]{10,}|tvly-[\w-]{8,}|AIza[\w-]{25,}|gh[pousr]_[\w]{20,}|github_pat_[\w]+|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})/g
+const credentialToken = /(?:\bcpt_[a-zA-Z0-9_-]{16,}|\bsk-(?:ant-|proj-|or-)?[a-zA-Z0-9_-]{10,}|tvly-[\w-]{8,}|AIza[\w-]{25,}|gh[pousr]_[\w]{20,}|github_pat_[\w]+|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})/g
 const credentialValue = /(\b(?:[\w.-]{0,64}(?:api[ _-]?key|access[ _-]?key|private[ _-]?key|auth[ _-]?token|access[ _-]?token|client[ _-]?secret)|authorization|password|token)["']?[ \t]*[:=][ \t]*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&"'<>}]+)/gi
 
 export const isCredentialPath = (path: string) => credentialPath.test(path)

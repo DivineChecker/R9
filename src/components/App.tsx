@@ -22,6 +22,8 @@ import { SSHLogin } from './SSHLogin'
 import { agentApproval, serialApprovals, subagentTarget } from '../agent/team/routing'
 import { agentLabel } from '../agent/team/types'
 import type { OpenAgentRouter } from '../agent/team/delegation'
+import { compactionWindow } from '../providers/limits'
+import { priceFor, refreshRates } from '../usage/pricing'
 import { addEstimate } from '../usage/ledger'
 import { emptyUsage, enforceLimits, LimitReached, type BeforeSend } from '../agent/budget'
 import { newRun, saveAutopilot, updateRun, useAutopilot, type AutoRun, type RunStatus } from '../store/autopilot'
@@ -60,6 +62,11 @@ export function App() {
   const [runSettings, setRunSettings] = useState(false)
   const checkpoints = useCheckpoints(state => state.tasks)
   const manager = useConnections(notify)
+  useEffect(() => {
+    void refreshRates()
+    const timer = setInterval(() => void refreshRates(), 60000)
+    return () => clearInterval(timer)
+  }, [])
   const connection = manager.active
   const [settings, setSettings] = useState(false)
   const [webOpen, setWebOpen] = useState(false)
@@ -247,6 +254,9 @@ export function App() {
         controller.signal.throwIfAborted()
       }
 
+      // Share the startup fetch with a task submitted before pricing has loaded.
+      if (!priceFor({ ...destination, model: target.model })) await refreshRates()
+      controller.signal.throwIfAborted()
       const updateElapsed = () => {
         if (!isAuto || controller.signal.aborted) return
         try { updateRun(streamId, { elapsedMs: elapsed() }) }
@@ -274,6 +284,7 @@ export function App() {
             updateRun(streamId, { agents: live().agents?.map(row =>
               row.id === agent ? { ...row, tokens: row.tokens + diff } : row) })
           }
+          if (!agent && !previous) useRuntime.setState({ contextUsage: { used: estimate.input, limit: compactionWindow(profile) } })
           const secrets = [...keys, import.meta.env.VITE_ANTHROPIC_API_KEY ?? '']
           const target = { id: profile.id, provider: profile.provider, label: redact(displayName(profile), secrets), model: redact(profile.model, secrets) }
           useWorkspace.setState(state => ({ usage: {
@@ -376,7 +387,7 @@ export function App() {
       activeJob.current = null
       setJob('')
       setContinuingFrom(undefined)
-      useRuntime.setState({ taskId: null, stage: '' })
+      useRuntime.setState({ taskId: null, stage: '', contextUsage: undefined })
     }
   }
   function resumeRun() {
@@ -496,7 +507,7 @@ export function App() {
   return (
     <div className="home-shell">
       <DownloadContext.Provider value={downloads(keys, notify)}>
-      <ChatHome key={projectId} options={options} setOptions={setOptions} draft={draft}
+      <ChatHome key={projectId} profile={{ ...destination, model: target.model }} options={options} setOptions={setOptions} draft={draft}
         setDraft={setDraft} send={send} compact={() => void agent('/compact')} stop={stop} job={job} runPanel={panel} pausedThread={run?.status === 'paused' ? run.thread : undefined}
         openLimits={() => setRunSettings(true)} previewKeys={keys} showSettings={showSettings}
         openWebSettings={() => job ? notify('Finish or stop the task before changing web access.') : setWebOpen(true)}

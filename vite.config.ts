@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { priceResponse } from './server/prices.mjs'
 import { relayRev9, isProviderPath } from './server/rev9.mjs'
 import { relayWeb, webRoute } from './server/web/relay.mjs'
 import { readPublicPage, relayClient } from './server/web/node.mjs'
@@ -56,6 +57,12 @@ const apiRoute: Plugin = {
     server.middlewares.use(async (incoming, outgoing, next) => {
       if (!incoming.url) return next()
       const path = incoming.url.split('?')[0]
+      if (path === '/api/usage/prices' && incoming.method === 'GET') {
+        const rates = await priceResponse(process.env.COSTPERTOKEN_API_KEY)
+        outgoing.writeHead(rates.status, Object.fromEntries(rates.headers))
+        outgoing.end(await rates.text())
+        return
+      }
       if (!isProviderPath(path) && !webRoute(path)) return next()
       const controller = new AbortController()
       outgoing.once('close', () => controller.abort())
@@ -85,7 +92,7 @@ const hostedBuild: Plugin = {
   name: 'workspace-hosted-build',
   async closeBundle() {
     await mkdir('dist/server', { recursive: true })
-    await Promise.all(['index.js', 'rev9.mjs', 'providers.mjs', 'wrangler.json'].map(name => copyFile('server/' + name, 'dist/server/' + name)))
+    await Promise.all(['index.js', 'prices.mjs', 'rev9.mjs', 'providers.mjs', 'wrangler.json'].map(name => copyFile('server/' + name, 'dist/server/' + name)))
     await mkdir('dist/server/web', { recursive: true })
     await copyFile('server/web/relay.mjs', 'dist/server/web/relay.mjs')
   },

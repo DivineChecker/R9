@@ -1,3 +1,7 @@
+import type { Profile } from '../providers/types'
+import { ProjectMemory } from './ProjectMemory'
+import { Jobs } from './Jobs'
+import { ContextMeter } from './ContextMeter'
 import { account } from '../store/storage'
 import { SSHLogin } from './SSHLogin'
 import { useAccess } from '../access/session'
@@ -76,8 +80,8 @@ const shortcuts = [
   { title: 'Plan a feature', icon: ListChecks, mode: 'Plan', draft: 'Create an implementation plan for this feature: ' },
 ] as const
 
-export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
-  options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
+export function ChatHome({ profile, options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
+  profile: Profile; options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
   setDraft: (value: string) => void; send: (event: FormEvent) => void; compact: () => void; stop: () => void; job: string
   showSettings: () => void; composer: RefObject<HTMLTextAreaElement | null>
   connectionPrompt: ReactNode; openWebSettings: () => void
@@ -123,7 +127,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [chatsOpen, setChatsOpen] = useState(true)
   const [search, setSearch] = useState<string | null>(null)
-  const [popup, setPopup] = useState<'ssh' | 'add' | 'files' | 'mode' | 'activity' | 'skills' | 'preferences' | null>(null)
+  const [popup, setPopup] = useState<'memory' | 'jobs' | 'ssh' | 'add' | 'files' | 'mode' | 'activity' | 'skills' | 'preferences' | null>(null)
   const [fileFilter, setFileFilter] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const mode = modes.find(choice => choice.title === options.mode)!
@@ -287,6 +291,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
       {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
       {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
     </div>}
+    <ContextMeter draft={draft} profile={profile} />
     <textarea ref={composer} aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
       placeholder={options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}
@@ -308,6 +313,9 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
               title="Summarize this chat for future requests (/compact)" onClick={() => { setPopup(null); compact() }}>
               <Minimize2 size={16} />Compact context
             </button>
+            <button type="button" disabled={!!job} onClick={() => setPopup('memory')}><BookOpen size={16} />Project memory</button>
+            {account && <button type="button" onClick={() => setPopup('jobs')}><Server size={16} />Background jobs</button>}
+            {github && <button type="button" disabled={!!job || testing} onClick={() => { setPopup(null); setGitHubDialog('push') }}><Upload size={16} />Review and push</button>}
             <button type="button" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={16} />Skills</button>
             {(['shell', 'browser'] as const).map(view => <button type="button" key={view} disabled={view === 'shell' && account === 'owner' && !!job} onClick={() => {
               if (view === 'shell' && account === 'owner') { setPopup('ssh'); return }
@@ -477,6 +485,8 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
         <button type="button" className="primary-button danger-button" disabled={Boolean(job)} onClick={confirmDelete}>Delete chat</button>
       </div>
     </Modal>}
+    {popup === 'memory' && <ProjectMemory keys={previewKeys} close={() => setPopup(null)} />}
+    {popup === 'jobs' && <Jobs profile={profile} keys={previewKeys} close={() => setPopup(null)} />}
     {popup === 'skills' && <Skills keys={previewKeys} close={() => setPopup(null)} insert={name => {
       const next = '/' + name + ' ' + draft.replace(/^\/[a-z][a-z0-9-]*\s+/, '')
       if (next.length > MAX_CHAT_PROMPT) { notify('Shorten the draft to add a skill.'); return }

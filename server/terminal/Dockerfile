@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
     && install -d -o node -g node -m 0750 /workspace \
     && touch /workspace/.rev9-workspace \
     && chown node:node /workspace/.rev9-workspace
+RUN npm install --global --no-audit --no-fund typescript@5.8.3 vite@6.3.5
 COPY copy-workspace.py /opt/rev9/copy-workspace.py
 WORKDIR /workspace
 ENV HOME=/workspace TERM=xterm-256color

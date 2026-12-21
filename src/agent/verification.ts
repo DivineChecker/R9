@@ -72,7 +72,7 @@ export function createVerifier(signal: AbortSignal, keys: string[], runners: Che
         const result = await (runners.sandbox ?? execute)(test.language, test.path, undefined, signal,
           { tree: { files, folders }, test: 'agent', isolated: true, label: 'Verification' })
         signal.throwIfAborted()
-        if (!result.ok) throw new Error((result.stderr || result.stdout || 'Test failed.').slice(-1200))
+        if (!result.ok) throw new Error(([result.stdout.slice(-700), result.stderr.slice(-500)].filter(Boolean).join('\n') || 'Test failed.'))
         passed.push(current)
       }
       if (files !== useWorkspace.getState().files || folders !== useWorkspace.getState().folders)
@@ -87,6 +87,7 @@ export function createVerifier(signal: AbortSignal, keys: string[], runners: Che
       }
       if (!passed.length) return { status: 'none', detail: 'No preview or discovered tests and no sandbox check on the latest files.' }
       const detail = clean([...passed, ...external.keys()].join(', '))
+      if (tests.length) useWorkspace.setState({ lastPassing: { files, folders, active: useWorkspace.getState().active, created: Date.now() } })
       terminal('Checks passed · ' + detail, 'ok')
       return { status: 'passed', detail }
     } catch (error) {

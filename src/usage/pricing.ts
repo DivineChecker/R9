@@ -48,3 +48,54 @@ export function modelPrice(prefs: { list: { id: string; price?: ModelPrice }[]; 
   const manual = prefs.prices && Object.hasOwn(prefs.prices, model) ? prefs.prices[model] : undefined
   if (validPrice(manual)) return { price: manual, from: 'Manual' } as const
 }
+
+type Quote = ModelPrice | null
+let feed = new Map<string, Quote>()
+let refresh: Promise<boolean> | undefined
+let nextRefresh = 0
+
+// Conflicting regions or providers must never silently select a cheaper offer.
+export function indexRates(rows: unknown) {
+  const prices = new Map<string, Quote>()
+  function add(id: string, price: ModelPrice) {
+    const prior = prices.get(id)
+    prices.set(id, prior === undefined || prior && prior.input === price.input && prior.output === price.output ? price : null)
+  }
+  if (Array.isArray(rows)) for (const row of rows) {
+    if (!Array.isArray(row)) continue
+    const [provider, model, router, input, output] = row
+    if (!provider || !model || ![provider, model, router].every(x => typeof x === 'string') || !validPrice({ input, output })) continue
+    add(provider + '\0' + model, { input, output })
+    add('*\0' + model, { input, output })
+    if (router && provider === 'openrouter') add('openrouter\0' + router, { input, output })
+  }
+  return prices
+}
+
+export async function refreshRates(force = false) {
+  if (!force && Date.now() < nextRefresh) return feed.size > 0
+  refresh ??= (async () => {
+    try {
+      const response = await fetch('/api/usage/prices', { redirect: 'error', credentials: 'same-origin', signal: AbortSignal.timeout(16000) })
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error()
+      const prices = indexRates(await response.json())
+      if (!prices.size) throw Error()
+      feed = prices
+      nextRefresh = Date.now() + 3600000
+      return true
+    } catch {
+      nextRefresh = Date.now() + 60000
+      return false
+    }
+  })().finally(() => { refresh = undefined })
+  return refresh
+}
+
+export function priceFor(profile: { provider: string; model: string; prefs: Parameters<typeof modelPrice>[0] }, model = profile.model) {
+  const direct = modelPrice(profile.prefs, model)
+  if (direct) return direct
+  const provider = profile.provider === 'gemini' ? 'google' : profile.provider
+  const key = (['custom', 'rev9'].includes(provider) ? '*' : provider) + '\0' + model
+  const price = feed.get(key)
+  if (price) return { price, from: 'CostPerToken' } as const
+}

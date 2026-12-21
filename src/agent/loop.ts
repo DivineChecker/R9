@@ -162,7 +162,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       if (remoteNames.includes(call.name)) verifier.recordExternal(checkName(call.name), isCheck(call) && !result.is_error)
       if (['editFile', 'writeFile', 'createFile', 'deleteFile'].includes(call.name))
         verifier.recordEdit(String(call.input.path), result.is_error ? result.content : undefined)
-      if ((call.name === 'runFreestyle' && call.input.check === true) ||
+      if (call.name === 'runBuild' || (call.name === 'runFreestyle' && call.input.check === true) ||
           (call.name === 'runCode' && call.input.compileOnly !== true && ['javascript', 'python'].includes(String(call.input.language))))
         verifier.record(files, !result.is_error, result.content)
     }

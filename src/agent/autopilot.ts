@@ -125,7 +125,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       update({ steps: steps.map((step, i) => i === index ? { ...step, status } : step) })
       return result('Step updated.')
     }
-    if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck', 'runFreestyle'].includes(call.name))
+    if (!get().steps.length && ['editFile', 'writeFile', 'createFile', 'deleteFile', 'runCode', 'runCheck', 'runFreestyle', 'runBuild'].includes(call.name))
       return result('Publish a plan with setPlan before edits or sandbox execution.', true)
     if (team && (call.name === 'mergeAgentChanges' || call.name === 'readAgentChange')) return team.review(call)
     if (remoteNames.includes(call.name)) {
@@ -141,14 +141,14 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       return response
     }
     execution = undefined
-    const cloudCheck = call.name === 'runFreestyle' && call.input.check === true
+    const cloudCheck = call.name === 'runBuild' || (call.name === 'runFreestyle' && call.input.check === true)
     const check = call.name === 'runCheck'
     let name = ''
     let version = ''
     if (cloudCheck) {
-      const label = clean(textParam(call.input, 'name', 80)).trim()
+      const label = clean(textParam(call.input, call.name === 'runBuild' ? 'kind' : 'name', 80)).trim()
       if (!label) return result('Give the Freestyle check a short name.', true)
-      name = 'Freestyle · ' + label
+      name = (call.name === 'runBuild' ? 'Build · ' : 'Freestyle · ') + label
       if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
         return result('Use an existing check name. This run already has 12 named checks.', true)
       version = await workspaceVersion()
@@ -156,7 +156,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     if (check) {
       if (call.input.compileOnly === true) return result('Use runCode for syntax checks and runCheck for behavioral tests.', true)
       name = clean(textParam(call.input, 'name', 100)).trim()
-      if (!name || name.startsWith('Freestyle · ') || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
+      if (!name || name.startsWith('Build · ') || name.startsWith('Freestyle · ') || name === automatic || externalChecks.includes(name) || !['python', 'javascript'].includes(String(call.input.language)))
         return result('Provide a check name and Python or JavaScript.', true)
       if (namedChecks().length >= 12 && !namedChecks().some(item => item.name === name))
         return result('Use an existing check name. This run already has 12 named checks.', true)
@@ -220,7 +220,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       signal.throwIfAborted()
       useRuntime.setState({ stage: get().steps.length ? 'Autopilot is working' : 'Autopilot is planning' })
       const planning = !get().steps.length && router.planner
-      const offered = planning ? enabled.filter(tool => ['listSkills', 'useSkill', 'setPlan', 'listFiles', 'readFile', 'searchMemory', 'readPreviewConsole', 'webSearch', 'readPage'].includes(tool.name)) : available
+      const offered = planning ? enabled.filter(tool => ['listSkills', 'useSkill', 'setPlan', 'listFiles', 'searchCode', 'readFile', 'searchMemory', 'readPreviewConsole', 'webSearch', 'readPage'].includes(tool.name)) : available
       const live = updates?.start(!!get().steps.length)
       const result = await router.request(planning ? 'planner' : 'coder', {
         system: taskSystemPrompt(options, useWorkspace.getState(), goal) +
