@@ -3,12 +3,10 @@ import { withUpdates, type Updates } from './activity'
 import { OUTPUT_TOKENS } from '../providers/limits'
 import { createVerifier, type CheckRunners } from './verification'
 import { customSkillData, matchingSkills } from '../skills/catalog'
-import { type Router, ConsentDenied } from '../providers/router'
-import { ProviderError } from '../providers/errors'
-import { messageOf } from '../shared'
+import type { Router } from '../providers/router'
 import { startCheckpoint } from '../store/checkpoints'
 import { log, useRuntime, useWorkspace } from '../store/state'
-import { compactContext, limitToolHistory, protocolHistory } from './context'
+import { autoCompact, protocolHistory } from './context'
 import { taskSystemPrompt } from './prompts'
 import { createToolSession, toolsForMode } from './tools'
 import type { Approve, ChatOptions, ToolBlock, ToolResult } from './types'
@@ -31,12 +29,7 @@ const outputRecovery = `A previous response reached the output limit. Carry on w
 async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates): Promise<Checkpoint['status']> {
   log('Task received.', 'info')
   const role = options.mode === 'Code' ? 'coder' : options.mode === 'Plan' ? 'planner' : 'chat'
-  try { await compactContext(router, role) }
-  catch (error) {
-    signal.throwIfAborted()
-    if (error instanceof ConsentDenied || error instanceof ProviderError && error.authentication) throw error
-    log(`Context summary skipped · ${messageOf(error)}`, 'warn')
-  }
+  await autoCompact(router, role, signal)
   const workspace = useWorkspace.getState()
   const enabledTools = toolsForMode(options.mode)
   const offered = options.mode === 'Code' ? withUpdates(enabledTools) : enabledTools
@@ -88,7 +81,6 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     if (partialText) sections += '\nLast response excerpt (untrusted data): ' + JSON.stringify(partialText)
     if (session.finalOnly) sections += '\nThe execution retry limit is reached. Summarize the remaining error and stop using tools.'
     let firstDelta = true
-    limitToolHistory(messages)
     const before = useWorkspace.getState().chat.find(item => item.id === streamId)?.text ?? ''
     // Hold potential completion claims out of chat and persisted history until checked.
     const hold = options.mode === 'Code'

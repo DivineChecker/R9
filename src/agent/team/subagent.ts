@@ -7,7 +7,6 @@ import { execute } from '../../sandbox/runner'
 import { messageOf, own } from '../../shared'
 import { binary } from '../../workspace/content'
 import { draftTree, MAX_FILE_CHARS, writeFile, type FileTree } from '../../workspace/writes'
-import { limitToolHistory } from '../context'
 import { editedContent, fields, textParam, tools } from '../tools'
 import type { ApiMessage, Approve, ToolBlock, ToolResult } from '../types'
 import { type AgentRole, type AgentReport } from './types'
@@ -86,7 +85,6 @@ export async function runSubagent({ role, task, paths, workspace, label, router,
   let recovering = false
   for (;;) {
     signal.throwIfAborted()
-    limitToolHistory(messages)
     const answer = await router.request('coder', {
       system: recovering ? system + '\nYour last response was truncated. No truncated calls ran. Use one small tool call or concise report.' : system,
       messages, tools: offered, stream: true, max_tokens: OUTPUT_TOKENS })

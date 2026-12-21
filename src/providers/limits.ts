@@ -31,3 +31,10 @@ export function modelLimits(profile: Profile) {
     output: Math.min(OUTPUT_TOKENS, positive(model?.outputLimit) ?? Infinity),
   }
 }
+
+// Some custom endpoints omit model limits. Start compacting sooner there,
+// without imposing a new hard limit on individual prompts.
+export function compactionWindow(profile: Profile) {
+  const model = profile.prefs.list.find(row => row.id === profile.model)
+  return model?.contextLimit || model?.inputLimit ? modelLimits(profile).input : 32_768
+}

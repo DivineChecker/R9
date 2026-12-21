@@ -1,5 +1,6 @@
+import { compactToolResults } from './context'
 import { useWorkspace } from '../store/state'
-import { modelLimits } from '../providers/limits'
+import { compactionWindow, modelLimits } from '../providers/limits'
 import { adapterFor } from '../providers/messages'
 import type { Payload } from '../providers/adapters/shared'
 import type { Profile } from '../providers/types'
@@ -39,6 +40,11 @@ export function enforceLimits(limits: Limits, get: () => Usage, save: (usage: Us
     let input = size(payload)
     const reserve = Math.min(payload.max_tokens, cap.output, Math.floor(cap.context / 4))
     const available = Math.min(cap.input, cap.context - reserve)
+    const toolBudget = Math.min(available, compactionWindow(config))
+    if (input > toolBudget && payload.messages.length > 1) {
+      payload = { ...payload, messages: compactToolResults(payload.messages, input - toolBudget) }
+      input = size(payload)
+    }
     if (input > available && payload.messages.length > 1) {
       // Keep the original user goal even when a verifier has added a follow-up.
       // Each later assistant tool call must travel with all its results.

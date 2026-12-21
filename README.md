@@ -86,6 +86,12 @@ The agent uses structured `createPdf(spec)` and `createSlides(spec)` calls. The 
 
 The export libraries load on demand. `pdf-lib` 1.17.1 writes the PDF, `@pdf-lib/fontkit` 1.1.1 shapes and embeds the fonts, and `regenerator-runtime` 0.14.1 supports fontkit's Indic shaper. `pptxgenjs` 4.0.1 writes native PowerPoint objects and chart worksheets. The bundled Noto fonts are covered by their [SIL Open Font License](public/artifact-fonts/OFL.txt).
 
+## Compact a long chat
+
+Send `/compact` on its own or choose **+ → Compact context** when the agent is idle. This sends the unsummarized chat and previous notes to your configured summarizer. Expand **Context compacted** in the transcript to review the notes. The next request uses those notes plus new messages. The full transcript and workspace files stay available. Very long messages may be excerpted, so restate any critical detail missing from the notes.
+
+Code, Ask, Plan and Autopilot also summarize older turns automatically when the estimated chat size reaches 60% of the model input window. The current goal stays in the request. For models with no published limit, Rev9 uses 32,768 tokens as a working estimate. Long tool outputs are shortened oldest first when space is tight. Summary calls use normal provider consent, tokens and usage billing. Compaction cannot increase the provider's limit or reset a task budget.
+
 ## Usage estimates and prices
 
 Rev9 supports a combined context window of up to 1,000,000 tokens and up to 128,000 output tokens per coding or chat response. Input, including tool data and chat history, uses space in that window. Smaller model limits, remaining task budgets and timeouts still apply. Refresh the model list to load provider limits. The default total budget for new tasks is 2,000,000 tokens across all calls. Existing saved budgets are preserved. Adjust **Total tokens** in Autopilot settings if needed.

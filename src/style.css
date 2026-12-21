@@ -1006,6 +1006,8 @@ kbd { font: inherit; }
 .agent-report p { margin: 3px 0; }
 
 .task-sources { margin: .25rem 0 .9rem; font-size: .85rem; color: var(--muted); }
+.context-notes { border-top: 1px solid var(--edge); padding-top: .75rem; }
+.context-notes p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .task-sources summary { width: fit-content; cursor: pointer; }
 .task-sources ul { margin: .5rem 0 .25rem; padding-inline-start: 1.4rem; }
 .task-sources li { margin-block: .25rem; overflow-wrap: anywhere; }

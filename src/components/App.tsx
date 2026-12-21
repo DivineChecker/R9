@@ -8,6 +8,7 @@ import { continuationOptions, CONTINUE_PROMPT, reviseChat, MAX_CHAT_PROMPT, revi
 import { DownloadContext, downloads } from './Downloads'
 import { redact, redactKnownCredentials } from '../workspace/exports'
 import { useEditor } from '../store/editor'
+import { compactContext } from '../agent/context'
 import { runAgent } from '../agent/loop'
 import { createWebSession, emptyWebSettings, newWebTaskAccess, publicSourceURL, webPreference } from '../agent/web'
 import { WebAccessSettings } from './WebSettings'
@@ -49,6 +50,8 @@ export function App() {
   const [options, setOptions] = useState<ChatOptions>(() => getSaved(CHAT_OPTIONS_KEY, { mode: 'Code', detail: 'Standard' }))
   useEffect(() => { setSaved(CHAT_OPTIONS_KEY, options) }, [options])
   const chat = useWorkspace(state => state.chat)
+  const memory = useWorkspace(state => state.memory)
+  const summarized = useWorkspace(state => state.summarized)
   const versions = useWorkspace(state => state.chatVersions?.[state.chat[0]?.id])
   const ledger = useWorkspace(state => state.usage)
   const runtime = useRuntime()
@@ -85,7 +88,7 @@ export function App() {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const [artifactPreview, setArtifactPreview] = useState<string | null>(null)
   const [artifactEdit, setArtifactEdit] = useState<{ artifact: Artifact; text: string } | null>(null)
-  const [job, setJob] = useState<'agent' | 'autopilot' | ''>('')
+  const [job, setJob] = useState<'agent' | 'autopilot' | 'compact' | ''>('')
   const [continuingFrom, setContinuingFrom] = useState<string>()
   const activeJob = useRef<AbortController | null>(null)
   const [notice, setNotice] = useState('')
@@ -177,11 +180,16 @@ export function App() {
       notify('Resume or stop the paused Autopilot run first.')
       return
     }
-    const isAuto = !!resume || activeOptions.mode === 'Autopilot'
-    const route = primary(manager.directory, isAuto || activeOptions.mode === 'Code' ? 'coder' : activeOptions.mode === 'Plan' ? 'planner' : 'chat')
-    if (!manager.directory.profiles.find(p => p.id === route.id)?.key) { if (!resume && !revision && !documentRevision && !continuation) setDraft(prompt); showSettings(); return }
+    const compact = !revision && !resume && !documentRevision && !continuation && text === '/compact'
+    if (compact && workspace.summarized >= workspace.chat.length) {
+      notify('No new messages to compact.')
+      return
+    }
+    const isAuto = !compact && (!!resume || activeOptions.mode === 'Autopilot')
+    const route = primary(manager.directory, compact ? 'summarizer' : isAuto || activeOptions.mode === 'Code' ? 'coder' : activeOptions.mode === 'Plan' ? 'planner' : 'chat')
+    if (!manager.directory.profiles.find(p => p.id === route.id)?.key) { if (!compact && !resume && !revision && !documentRevision && !continuation) setDraft(prompt); showSettings(); return }
     if (!route.model) {
-      if (!resume && !revision && !documentRevision && !continuation) setDraft(prompt)
+      if (!compact && !resume && !revision && !documentRevision && !continuation) setDraft(prompt)
       if (editing || documentRevision) showSettings()
       else setPicker('enabled')
       return
@@ -194,7 +202,7 @@ export function App() {
     const controller = new AbortController()
     activeJob.current = controller
     setContinuingFrom(continueFrom)
-    setJob(isAuto ? 'autopilot' : 'agent')
+    setJob(compact ? 'compact' : isAuto ? 'autopilot' : 'agent')
     const live = () => useAutopilot.getState().run!
     const limits = resume?.config.limits ?? config.limits
     let started = Date.now()
@@ -206,7 +214,7 @@ export function App() {
     let finishCheckpoint: ReturnType<typeof startCheckpoint> | undefined
     const elapsed = () => (resume?.elapsedMs ?? 0) + Math.max(0, Date.now() - started)
     try {
-      if ((isAuto || activeOptions.mode === 'Code') && account === 'owner' && !useAccess.getState().ssh && needsSSH(text)) {
+      if (!compact && (isAuto || activeOptions.mode === 'Code') && account === 'owner' && !useAccess.getState().ssh && needsSSH(text)) {
         if (!await approve(sshApproval, controller.signal) || controller.signal.aborted) return
         started = Date.now()
       }
@@ -219,7 +227,7 @@ export function App() {
         useWorkspace.setState(revised)
         useRuntime.setState({ log: [], terminal: [], lastResult: null })
         setEditing(null)
-      } else if (!resume) {
+      } else if (!resume && !compact) {
         if (documentRevision) setArtifactEdit(null)
         else if (!continuation) setDraft('')
         useWorkspace.setState(state => ({
@@ -227,8 +235,9 @@ export function App() {
         }))
       }
       prefs.current.chat = true
-      activity = trackActivity(streamId, [...keys, import.meta.env.VITE_ANTHROPIC_API_KEY ?? ''], () => idle?.touch(), resume?.elapsedMs)
-      useRuntime.setState({ taskId: streamId, plan: [], stage: isAuto ? 'Saving starting checkpoint' : 'Planning' })
+      if (!compact) activity = trackActivity(streamId, [...keys, import.meta.env.VITE_ANTHROPIC_API_KEY ?? ''], () => idle?.touch(), resume?.elapsedMs)
+      useRuntime.setState(compact ? { taskId: streamId, stage: 'Summarizing session context' }
+        : { taskId: streamId, plan: [], stage: isAuto ? 'Saving starting checkpoint' : 'Planning' })
       if (isAuto) {
         baseline = await prepareAutopilotCheckpoint(streamId, !!resume?.checkpointReady)
         finishCheckpoint = startCheckpoint(streamId, baseline)
@@ -280,6 +289,14 @@ export function App() {
         return budget(profile, { ...payload, effort }, agent)
       }
       const queuedApproval = serialApprovals(taskApproval)
+      if (compact) {
+        const summarizer = createRouter(manager.directory, manager.consent, queuedApproval, controller.signal, log,
+          undefined, undefined, beforeSend, undefined, () => idle?.touch())
+        const count = await compactContext(summarizer, 'summarizer', true)
+        setDrafts(current => current[projectId]?.trim() === '/compact' ? { ...current, [projectId]: '' } : current)
+        notify('Compacted ' + count + ' messages. Full chat retained.')
+        return
+      }
       const taskMessage = () => useWorkspace.getState().chat.find(item => item.id === streamId)
       const documents = artifactSession({
         signal: controller.signal, keys, previous: documentRevision,
@@ -305,7 +322,7 @@ export function App() {
       const router = createRouter(manager.directory, manager.consent, isAuto ? agentApproval(queuedApproval, 'Main agent') : queuedApproval, controller.signal, message => {
         log(message)
         useRuntime.setState({ stage: message })
-      }, undefined, undefined, beforeSend, undefined, activity.stream())
+      }, undefined, undefined, beforeSend, undefined, activity?.stream())
       const consents = new Map<string, Promise<void>>()
       const openAgentRouter: OpenAgentRouter = (agent, model, step) => {
         const target = subagentTarget(manager.directory, agent.role, model)
@@ -318,7 +335,7 @@ export function App() {
 
       if (isAuto) {
         const outcome = await runAutopilot({ goal: text, router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
-          update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents, updates: activity.updates })
+          update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents, updates: activity?.updates })
         clearInterval(ticker)
         idle.stop()
         const current = { ...live(), ...outcome, elapsedMs: elapsed() }
@@ -330,13 +347,14 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents, !!continuation, keys, undefined, activity.updates)
+        await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents, !!continuation, keys, undefined, activity?.updates)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
       const reason = messageOf(cause)
       log(reason, 'warn')
-      if (isAuto && live()?.id === streamId) {
+      if (compact) notify(reason)
+      else if (isAuto && live()?.id === streamId) {
         const status: RunStatus = cause instanceof PauseRun ? 'paused' : cause instanceof StopRun ? 'stopped' : cause instanceof LimitReached ? 'limited' : 'failed'
         const current = { ...live(), status, reason, elapsedMs: elapsed() }
         const diff = finishCheckpoint?.(status === 'failed' ? 'failed' : 'stopped')
@@ -350,7 +368,7 @@ export function App() {
         replaceAnswer(streamId, [before, reason].filter(Boolean).join('\n\n'))
       }
     } finally {
-      detachTemporary()
+      if (!compact) detachTemporary()
       clearInterval(ticker)
       idle?.stop()
       activity?.finish()
@@ -414,7 +432,7 @@ export function App() {
               const el = event.currentTarget
               prefs.current.chat = el.scrollHeight - el.scrollTop - el.clientHeight < 50
             }}>
-              {chat.map(item => {
+              {chat.map((item, index) => {
                 const task = item.role === 'assistant' && checkpoints.find(record => record.id === item.id)
                 const streaming = job !== '' && runtime.taskId === item.id
                 // The ledger includes live reservations. Only show settled task totals.
@@ -457,8 +475,13 @@ export function App() {
                   {task && <TaskChanges task={task} busy={Boolean(job)} />}
                   {item.role === 'assistant' && <PendingFiles taskId={item.id} busy={Boolean(job)} notify={notify}
                     label={task && (task.changes.length || task.addedFolders.length || task.deletedFolders.length) ? 'Review sandbox files' : undefined} />}
+                  {index + 1 === summarized && memory && <details className="task-sources context-notes">
+                    <summary>Context compacted · {summarized} messages</summary>
+                    <p>{memory}</p>
+                  </details>}
                 </Fragment>
               })}
+              {job === 'compact' && <div className="chat-versions" role="status">Compacting context…</div>}
               {versions && <nav className="chat-versions" aria-label="Chat versions">
                 <button type="button" className="icon-button" aria-label="Previous chat version"
                   disabled={messageActionsDisabled || versions.index === 0} onClick={() => switchVersion(versions.index - 1)}><ChevronLeft size={16} /></button>
@@ -474,7 +497,7 @@ export function App() {
     <div className="home-shell">
       <DownloadContext.Provider value={downloads(keys, notify)}>
       <ChatHome key={projectId} options={options} setOptions={setOptions} draft={draft}
-        setDraft={setDraft} send={send} stop={stop} job={job} runPanel={panel} pausedThread={run?.status === 'paused' ? run.thread : undefined}
+        setDraft={setDraft} send={send} compact={() => void agent('/compact')} stop={stop} job={job} runPanel={panel} pausedThread={run?.status === 'paused' ? run.thread : undefined}
         openLimits={() => setRunSettings(true)} previewKeys={keys} showSettings={showSettings}
         openWebSettings={() => job ? notify('Finish or stop the task before changing web access.') : setWebOpen(true)}
         composer={composer} transcript={transcript} notify={notify}

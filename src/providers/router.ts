@@ -4,7 +4,7 @@ import type { BeforeSend } from '../agent/budget'
 import type { Approve } from '../agent/types'
 import { apiBase, viaRelay } from './connection'
 import { displayName, routeTarget, targetKey } from './directory'
-import { modelLimits } from './limits'
+import { compactionWindow } from './limits'
 import { ProviderError } from './errors'
 import { sendMessage } from './messages'
 import type { Payload } from './adapters/shared'
@@ -96,9 +96,9 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
   }
 
   function contextLimit(role: Route) {
-    const target = scoped?.target ?? primary(directory, role)
+    const target = current.get(role) ?? scoped?.target ?? primary(directory, role)
     const profile = directory.profiles.find(item => item.id === target.id) ?? selected(directory)
-    return modelLimits({ ...profile, model: target.model }).input
+    return compactionWindow({ ...profile, model: target.model })
   }
   return { request, contextLimit, planner: !!directory.roles.planner, retries: directory.profiles.find(p => p.id === primary(directory, 'coder').id)?.retries ?? selected(directory).retries }
 }

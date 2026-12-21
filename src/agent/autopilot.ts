@@ -12,7 +12,7 @@ import { type Checkpoint } from '../workspace/checkpoints'
 import { agentApproval } from './team/routing'
 import { createDelegation, delegationTools, type OpenAgentRouter } from './team/delegation'
 import { LimitReached } from './budget'
-import { limitToolHistory, protocolHistory } from './context'
+import { autoCompact, protocolHistory } from './context'
 import { taskSystemPrompt } from './prompts'
 import { createToolSession, fields, textParam, toolsForMode } from './tools'
 import type { ApiMessage, Approve, ToolBlock, ToolResult } from './types'
@@ -96,11 +96,11 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   const session = createToolSession(enabled, signal, openAgentRouter ? agentApproval(approve, 'Main agent') : approve, 0, {
     ...settings.config, onExecution: result => { execution = result }, runSandbox,
   }, web, artifacts, keys)
-  const messages: ApiMessage[] = protocolHistory(useWorkspace.getState().chat.slice(useWorkspace.getState().summarized).filter(item => item.id !== settings.id))
-  messages.push({ role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({
+  const messages: ApiMessage[] = []
+  const goalMessage: ApiMessage = { role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({
     goal, steps: settings.steps, checks: get().checks.map(({ version, ...check }) => check),
     note: settings.checkpointReady && settings.usage.rounds ? 'Resumed. Read the current workspace and rerun checks as needed.' : 'Publish the plan first.',
-  }) + customSkillData(goal, useWorkspace.getState()) })
+  }) + customSkillData(goal, useWorkspace.getState()) }
   const options = { mode: 'Autopilot', detail: settings.detail } as const
 
   async function useTool(call: ToolBlock): Promise<ToolResult> {
@@ -213,9 +213,11 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   }
 
   try {
+    await autoCompact(router, 'coder', signal)
+    const { chat, summarized } = useWorkspace.getState()
+    messages.push(...protocolHistory(chat.slice(summarized).filter(item => item.id !== settings.id && item.id !== settings.goalId)), goalMessage)
     for (;;) {
       signal.throwIfAborted()
-      limitToolHistory(messages)
       useRuntime.setState({ stage: get().steps.length ? 'Autopilot is working' : 'Autopilot is planning' })
       const planning = !get().steps.length && router.planner
       const offered = planning ? enabled.filter(tool => ['listSkills', 'useSkill', 'setPlan', 'listFiles', 'readFile', 'searchMemory', 'readPreviewConsole', 'webSearch', 'readPage'].includes(tool.name)) : available

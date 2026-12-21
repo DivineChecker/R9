@@ -8,6 +8,7 @@ import {
   BookOpen,
   Bug,
   Check,
+  Minimize2,
   ChevronDown,
   ChevronRight,
   Download,
@@ -75,9 +76,9 @@ const shortcuts = [
   { title: 'Plan a feature', icon: ListChecks, mode: 'Plan', draft: 'Create an implementation plan for this feature: ' },
 ] as const
 
-export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
+export function ChatHome({ options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
   options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
-  setDraft: (value: string) => void; send: (event: FormEvent) => void; stop: () => void; job: string
+  setDraft: (value: string) => void; send: (event: FormEvent) => void; compact: () => void; stop: () => void; job: string
   showSettings: () => void; composer: RefObject<HTMLTextAreaElement | null>
   connectionPrompt: ReactNode; openWebSettings: () => void
   previewKeys: string[]; runPanel: ReactNode; pausedThread: string | undefined; openLimits: () => void
@@ -85,7 +86,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
 }) {
   const download = useDownloads()
   const access = useAccess()
-  const { chat, threads, files, titles, github } = useWorkspace()
+  const { chat, summarized, threads, files, titles, github } = useWorkspace()
   const { chatEpoch, log, terminal: output } = useRuntime()
   const editing = useEditor(state => state.visible)
   const editorPath = useEditor(state => state.current)
@@ -303,6 +304,10 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
             <Plus size={21} />
           </button>
           {popup === 'add' && <div id="composer-add-menu" className="workspace-menu">
+            <button type="button" disabled={!!job || !!pausedThread || testing || summarized >= chat.length}
+              title="Summarize this chat for future requests (/compact)" onClick={() => { setPopup(null); compact() }}>
+              <Minimize2 size={16} />Compact context
+            </button>
             <button type="button" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={16} />Skills</button>
             {(['shell', 'browser'] as const).map(view => <button type="button" key={view} disabled={view === 'shell' && account === 'owner' && !!job} onClick={() => {
               if (view === 'shell' && account === 'owner') { setPopup('ssh'); return }
@@ -326,7 +331,7 @@ export function ChatHome({ options, setOptions, selector, effortModel, chooseMod
         {selector}
         <span className="control-divider" />
         <IconButton title="Response preferences" onClick={() => setPopup('preferences')}><SlidersHorizontal size={17} /></IconButton>
-        {job === 'agent'
+        {job === 'agent' || job === 'compact'
           ? <button type="button" className="chat-submit" aria-label="Stop agent" onClick={stop}><Square size={14} fill="currentColor" /></button>
           : <button className="chat-submit" type="submit" disabled={!draft.trim() || Boolean(job) || !!pausedThread || testing} aria-label="Send message" title="Send message"><ArrowUp size={19} strokeWidth={2.1} /></button>}
       </div>

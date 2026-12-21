@@ -28,7 +28,7 @@ function scenario(rounds, options = {}) {
     goal: 'Verify behavior', updates: options.updates, signal, get: () => current, update: progress => { current = { ...current, ...progress } },
     keys: ['test-key-123'], approve: options.approve ?? (async () => { throw Error('Unexpected approval') }),
     runSandbox: options.execute ?? (async () => ({ ok: true, stdout: 'Assertions passed', stderr: '' })),
-    router: { planner: false, async request(_role, payload) {
+    router: { planner: false, contextLimit: options.contextLimit, async request(_role, payload) {
       const next = rounds.shift()
       if (!next) throw new LimitReached('Round limit reached.')
       const blocks = typeof next === 'function' ? next(payload) : next
@@ -220,4 +220,29 @@ test('Autopilot counts only approved, passing Freestyle checks on the latest sav
   assert.equal((await run([edit('now'), check()])).status, 'verified')
   code = 1
   assert.equal((await run([check()])).status, 'unverified')
+})
+
+test('Autopilot summarizes older turns and keeps one copy of its live goal', async () => {
+  const run = scenario([
+    payload => {
+      assert.match(payload.system, /session notes/)
+      assert.doesNotMatch(payload.messages[0].content, /Verify behavior/)
+      return [{ type: 'text', text: 'Retain the original endpoint.' }]
+    },
+    payload => {
+      assert.match(payload.system, /Retain the original endpoint/)
+      assert.equal(JSON.stringify(payload.messages).match(/Verify behavior/g)?.length, 1)
+      assert.doesNotMatch(JSON.stringify(payload.messages), /older discussion/)
+      return [plan(), check(), finish()]
+    },
+  ], { contextLimit: () => 8192 })
+  useWorkspace.setState({ memory: '', summarized: 0, chat: [
+    { id: 'past', role: 'user', text: 'older discussion' },
+    { id: 'answer', role: 'assistant', text: 'x'.repeat(20000) },
+    ...useWorkspace.getState().chat,
+    { id: 'run', role: 'assistant', text: '' },
+  ] })
+  const outcome = await run.start()
+  assert.equal(outcome.status, 'verified', outcome.reason)
+  assert.equal(useWorkspace.getState().summarized, 2)
 })

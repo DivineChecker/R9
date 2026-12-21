@@ -525,3 +525,83 @@ test('activity is transient, bounded and redacts credentials across partial summ
   assert.equal(record.steps.at(-1).label, 'Reading a file')
   assert.doesNotMatch(JSON.stringify(useWorkspace.getState()), /Checking \[redacted\] and other data/)
 })
+
+test('manual compaction merges previous notes once without changing the transcript or files', async () => {
+  const chat = [
+    { role: 'user', text: 'Already covered' }, { role: 'assistant', text: 'Already answered' },
+    { role: 'user', text: 'Keep the endpoint' }, { role: 'assistant', text: 'Edited src/api.ts' },
+  ]
+  useWorkspace.setState({ chat, summarized: 2, memory: 'Initial decision' })
+  const files = useWorkspace.getState().files
+  let calls = 0
+  const router = { request: async (role, request) => {
+    calls++
+    assert.equal(role, 'summarizer')
+    assert.equal(request.tools, undefined)
+    assert.deepEqual(JSON.parse(request.messages[0].content), { previous: 'Initial decision', older: chat.slice(2) })
+    return { blocks: [{ type: 'text', text: 'Keep endpoint in src/api.ts' }] }
+  } }
+  assert.equal(await compactContext(router, 'coder', true), 2)
+  assert.equal(await compactContext(router, 'coder', true), 0)
+  assert.equal(calls, 1)
+  const current = useWorkspace.getState()
+  assert.equal(current.memory, 'Keep endpoint in src/api.ts')
+  assert.equal(current.summarized, 4)
+  assert.equal(current.chat, chat)
+  assert.equal(current.files, files)
+})
+
+test('automatic compaction preserves the live goal and fits multibyte excerpts into a small summarizer', async () => {
+  const chat = [
+    { role: 'user', text: 'start ' + 'ह'.repeat(18000) + ' end' },
+    { role: 'assistant', text: 'done' },
+    { role: 'user', text: 'latest goal' },
+    { role: 'assistant', text: '' },
+  ]
+  useWorkspace.setState({ chat, summarized: 0, memory: '' })
+  await compactContext({ contextLimit: role => role === 'summarizer' ? 4096 : 8192,
+    request: async (role, request) => {
+      const content = request.messages[0].content
+      assert.ok(Buffer.byteLength(content) / 3 + request.max_tokens + 512 <= 4096)
+      assert.match(content, /start .*end/s)
+      assert.doesNotMatch(content, /latest goal/)
+      return { blocks: [{ type: 'text', text: 'notes' }] }
+    } })
+  assert.equal(useWorkspace.getState().summarized, 2)
+  assert.deepEqual(useWorkspace.getState().chat.slice(2), chat.slice(2))
+})
+
+test('failed, incomplete or stale compaction cannot replace session notes', async () => {
+  const chat = [{ role: 'user', text: 'old thread' }]
+  useWorkspace.setState({ chat, summarized: 0, memory: 'original' })
+  const run = request => compactContext({ request }, 'coder', true)
+  await assert.rejects(run(async () => { throw Error('provider unavailable') }), /unavailable/)
+  await assert.rejects(run(async () => ({ blocks: [] })), /complete notes/)
+  await assert.rejects(run(async () => ({ blocks: [{ type: 'text', text: 'partial' }], stopReason: 'max_tokens' })), /complete notes/)
+  assert.equal(useWorkspace.getState().memory, 'original')
+  await assert.rejects(run(async () => {
+    useWorkspace.setState({ chat: [], memory: 'another thread' })
+    return { blocks: [{ type: 'text', text: 'old summary' }] }
+  }), /discarded/)
+  assert.equal(useWorkspace.getState().memory, 'another thread')
+  assert.equal(useWorkspace.getState().summarized, 0)
+})
+
+test('model budget shortens older outputs before dropping complete tool exchanges', async () => {
+  const { enforceLimits, emptyUsage, defaultLimits } = await import('../src/agent/budget.ts')
+  const p = profile('openai')
+  p.prefs.list[0].contextLimit = 8000
+  const messages = [{ role: 'user', content: 'goal' }]
+  for (const id of ['first', 'second']) messages.push(
+    { role: 'assistant', content: [{ type: 'tool_use', name: 'readFile', input: {}, id }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: id === 'first' ? 'x'.repeat(36000) + 'tail' : 'recent', is_error: true }] })
+  const before = structuredClone(messages)
+  const result = enforceLimits(defaultLimits, () => emptyUsage, () => {})(p, { ...payload, messages, max_tokens: 4000 })
+  const compact = result.payload.messages
+  assert.equal(compact.length, messages.length)
+  assert.match(compact[2].content[0].content, /omitted.*tail$/s)
+  assert.equal(compact[2].content[0].is_error, true)
+  assert.equal(compact[2].content[0].tool_use_id, 'first')
+  assert.deepEqual(compact.slice(3), before.slice(3))
+  assert.deepEqual(messages, before)
+})
