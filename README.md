@@ -6,20 +6,32 @@ Rev9 Studio is a chat-based coding assistant. Project files and code execution s
 
 This single-owner setup runs independently of Weeny. Use a trusted checkout on a systemd host with a local Docker daemon. The service account has access to Docker, which gives it administrative power over the machine. Keep the owner key private. App and build containers never receive that key.
 
-Run as root on the VPS. The installer adds missing Docker, Python, curl, OpenSSL and SSH client packages using apt. It builds the committed checkout in Docker and installs the bundled Node runtime and app under /opt/rev9. Studio listens only on 127.0.0.1:3019. The optional Android image builds after the app passes its login check. Leave off `--android` for the smaller installation.
+Run as root on the VPS. The installer adds missing Docker, Python, curl, OpenSSL and SSH client packages using apt. It builds the committed checkout in Docker and installs Node and the app under /opt/rev9. Studio listens on 127.0.0.1:3019. Keep port 3019 closed to the internet. The optional Android image builds after Studio passes its login check. Leave off `--android` for the smaller installation.
+
+### Direct HTTPS on the public VPS IP
+
+Allow inbound TCP 80 and 443 at the host and provider firewalls. Both ports must be free for initial setup. Port 80 is used for certificate validation and renewal. An Nginx container serves HTTPS on 443, including terminal WebSockets and streamed responses. The installer does not open firewall ports or displace an existing web server.
 
 ```bash
 git clone https://github.com/DivineChecker/R9.git /root/R9
 cd /root/R9
-bash server/vps/deploy.sh --android
+bash server/vps/deploy.sh --ip --android
 cat /etc/rev9/owner-key
 ```
 
-Read the last command's output privately. From your own computer, replace YOUR_VPS_IP with the address you use for SSH. Keep this connection open and visit [Studio](http://localhost:3019) using the exact hostname localhost. Leave port 3019 closed to the internet.
+The installer selects the single public IPv4 address on the machine. For NAT or multiple addresses, use `--ip YOUR_VPS_IPV4`. Review the Let's Encrypt agreement when prompted. IP certificates appear in public transparency logs. After the HTTPS check, open the printed `https://YOUR_VPS_IPV4` URL. Read the owner key privately. Do not enter it if the browser shows a certificate warning.
+
+Certbot uses the Let's Encrypt shortlived profile. The systemd timer checks for renewal twice daily and reloads Nginx. Keep TCP 80 reachable. Use `systemctl list-timers rev9-cert.timer`, `journalctl -u rev9-cert.service` and `docker logs rev9-ip-https` to check status. Future deploys remember the IP. Switching back to a tunnel or an external proxy stops the managed proxy and timer.
+
+### SSH tunnel or existing proxy
+
+For a private SSH tunnel use `bash server/vps/deploy.sh --tunnel` instead. From your own computer, replace YOUR_VPS_IP with the address you use for SSH. Keep this connection open and visit [Studio](http://localhost:3019) using the exact hostname localhost.
 
 ```bash
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:3019:127.0.0.1:3019 root@YOUR_VPS_IP
 ```
+
+### Access and updates
 
 Sign in with the generated key. Login sessions expire in 12 hours or at server restart. Use **Sign out of Studio** in the remote terminal to sign out. This leaves local browser storage intact. Files, chats and provider settings belong to the original browser origin. Export important projects from your old site as ZIP files and import them on the new one. The old terminal volume, provider keys and server settings are separate.
 

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
 import { createServer, request } from 'node:http'
 import { vpsAuth } from '../server/vps/auth.mjs'
 import { attachTerminal, terminalRoute } from '../server/terminal/service.mjs'
@@ -15,7 +16,17 @@ test('VPS requires a configured key and accepts HTTP only for the dedicated loca
     assert.throws(() => vpsAuth(origin, hash))
 })
 
-for (const origin of ['https://studio.example.org', 'http://localhost:3019']) {
+test('direct HTTPS accepts only public IPv4 values before building proxy configuration', () => {
+  const check = value => spawnSync('bash', ['server/vps/ip-https.sh', 'address', value], { encoding: 'utf8' })
+  assert.equal(check('8.8.8.8').stdout.trim(), '8.8.8.8')
+  for (const value of ['0.0.0.0', '127.0.0.1', '10.0.0.42', '169.254.169.254', '224.0.0.1', '8.8.8.8:443', '8.8.8.8/foo', '8.8.8.8\nlisten 80']) {
+    const result = check(value)
+    assert.notEqual(result.status, 0)
+    assert.equal(result.stdout, '')
+  }
+})
+
+for (const origin of ['https://studio.example.org', 'http://localhost:3019', 'https://192.0.2.15']) {
   test('VPS owner login gates Studio and terminal at ' + origin, async t => {
     let now = 1
     const auth = vpsAuth(origin, hash, () => now)
