@@ -170,7 +170,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
           const manifests = install ? paths.filter(path => /(^|\/)(package\.json|requirements\.txt)$/.test(path))
             .map(path => path + '\n' + redact(files[path], keys).slice(0, 4000)).join('\n') : ''
           await confirm({ title: install ? 'Allow package downloads for this job?' : 'Run an isolated build?',
-            description: 'Upload selected saved files to Weeny. ' + buildDescription(kind, install),
+            description: 'Upload selected saved files to the server. ' + buildDescription(kind, install),
             detail: [builds[kind] + ' in ' + (directory || '.'), paths.join('\n'), manifests].filter(Boolean).join('\n\n'),
             confirm: install ? 'Approve downloads and run' : 'Start build' })
           if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Review again.')

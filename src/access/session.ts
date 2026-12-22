@@ -20,7 +20,7 @@ export async function remoteRequest<T>(path: string, body: object, signal?: Abor
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Rev9-Account': account }, body: JSON.stringify(body),
     signal, keepalive: path === '/ssh/disconnect', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
   })
-  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Weeny deployment to run remote commands.')
+  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Studio deployment to run remote commands.')
   const data = await res.json()
   if ((res.status === 410 || res.status === 401) && path === '/ssh/run' && 'id' in body && body.id === useAccess.getState().ssh?.id)
     detachTemporary()

@@ -1,3 +1,4 @@
+import { vpsAuth } from '../vps/auth.mjs'
 import { priceResponse } from '../prices.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
@@ -18,11 +19,13 @@ import { attachTerminal } from './service.mjs'
 const root = fileURLToPath(new URL('../../dist/client/', import.meta.url))
 const port = Number(process.env.REV9_TERMINAL_PORT ?? '3019')
 const origin = process.env.REV9_TERMINAL_ORIGIN ?? ''
-const configDir = process.env.WEENY_DATA_DIR
+const vps = process.env.REV9_DEPLOYMENT === 'vps' ? vpsAuth(origin, process.env.REV9_OWNER_KEY_HASH) : null
+delete process.env.REV9_OWNER_KEY_HASH
+const configDir = vps ? process.env.REV9_DATA_DIR : process.env.WEENY_DATA_DIR
 const priceKey = process.env.COSTPERTOKEN_API_KEY?.trim() || (configDir && await readFile(resolve(configDir, 'costpertoken-key'), 'utf8').then(s => s.trim(), () => ''))
 delete process.env.COSTPERTOKEN_API_KEY
 const owner = email(process.env.REV9_OWNER_EMAIL)
-const identify = weenyIdentity(owner, process.env.REV9_FREESTYLE_USERS)
+const identify = vps?.identify ?? weenyIdentity(owner, process.env.REV9_FREESTYLE_USERS)
 const runtimeFor = id => makeDockerRuntime(id, id === 'owner' ? process.env.REV9_TERMINAL_NETWORK : 'none')
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -38,7 +41,7 @@ async function assets(req, res, url, user) {
   const info = await stat(file).catch(() => null)
   if (!info?.isFile()) { res.writeHead(404).end(); return }
   if (file === resolve(root, 'index.html')) {
-    const html = (await readFile(file, 'utf8')).replace('<head>', '<head><meta name="rev9-account" content="' + user.id + '">')
+    const html = (await readFile(file, 'utf8')).replace('<head>', '<head>' + (vps ? '<meta name="rev9-vps" content="1">' : '') + '<meta name="rev9-account" content="' + user.id + '">')
     res.writeHead(200, {
       'Content-Type': types['.html'], 'Cache-Control': 'private, no-store', 'X-Frame-Options': 'DENY',
       'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
@@ -62,9 +65,10 @@ const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, 
       res.writeHead(400).end()
       return
     }
-    const base = origin.startsWith('https://') ? origin : 'http://localhost'
+    const base = (vps || origin.startsWith('https://')) ? origin : 'http://localhost'
     const url = new URL(req.url, base)
     if (url.pathname === '/health') { res.writeHead(200, { 'Cache-Control': 'no-store' }).end('ok'); return }
+    if (vps && !await vps.authorize(req, res, url.pathname, terminal.signOut)) return
     const user = identify(req)
     if (!user && url.pathname !== '/internal/web/read') {
       res.writeHead(owner ? 403 : 503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
@@ -109,5 +113,5 @@ const options = {
   snapshotId: process.env.REV9_FREESTYLE_SNAPSHOT,
 }
 delete process.env.FREESTYLE_API_KEY
-const terminal = attachTerminal(server, { origin, identify, runtimeFor, ssh, cloudFor: () => makeFreestyle(options) })
+const terminal = attachTerminal(server, { origin, localTunnel: !!vps, identify, runtimeFor, ssh, cloudFor: () => makeFreestyle(options) })
 server.listen(port, '127.0.0.1', () => console.log('Rev9 Studio listening on port ' + port))

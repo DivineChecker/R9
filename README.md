@@ -2,6 +2,40 @@
 
 Rev9 Studio is a chat-based coding assistant. Project files and code execution stay in the browser until you approve sharing relevant context. The coding agent defaults to Claude Sonnet 4.6 through Rev9 and supports OpenAI Chat Completions and Anthropic Messages APIs.
 
+## Deploy on your own Ubuntu VPS
+
+This single-owner setup runs independently of Weeny. Use a trusted checkout on a systemd host with a local Docker daemon. The service account has access to Docker, which gives it administrative power over the machine. Keep the owner key private. App and build containers never receive that key.
+
+Run as root on the VPS. The installer adds missing Docker, Python, curl, OpenSSL and SSH client packages using apt. It builds the committed checkout in Docker and installs the bundled Node runtime and app under /opt/rev9. Studio listens only on 127.0.0.1:3019. The optional Android image builds after the app passes its login check. Leave off `--android` for the smaller installation.
+
+```bash
+git clone https://github.com/DivineChecker/R9.git /root/R9
+cd /root/R9
+bash server/vps/deploy.sh --android
+cat /etc/rev9/owner-key
+```
+
+Read the last command's output privately. From your own computer, replace YOUR_VPS_IP with the address you use for SSH. Keep this connection open and visit [Studio](http://localhost:3019) using the exact hostname localhost. Leave port 3019 closed to the internet.
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:3019:127.0.0.1:3019 root@YOUR_VPS_IP
+```
+
+Sign in with the generated key. Login sessions expire in 12 hours or at server restart. Use **Sign out of Studio** in the remote terminal to sign out. This leaves local browser storage intact. Files, chats and provider settings belong to the original browser origin. Export important projects from your old site as ZIP files and import them on the new one. The old terminal volume, provider keys and server settings are separate.
+
+For an existing HTTPS reverse proxy, use `bash server/vps/deploy.sh --origin https://studio.example.com` with your own domain. Forward only that site to 127.0.0.1:3019 with the original Host, WebSocket upgrades and streaming enabled. The installer does not modify DNS, certificates, web servers or firewall rules. Use `--tunnel` to switch back. Updates preserve the chosen origin and login key.
+
+```bash
+cd /root/R9
+git switch main && git pull --ff-only origin main && bash server/vps/deploy.sh --android
+systemctl status rev9 --no-pager
+journalctl -u rev9 -n 50 --no-pager
+cd /opt/rev9/current
+runuser -u rev9 -G docker -- ./node server/terminal/check-builds.mjs --android
+```
+
+Omit the last flag if you skipped Android. The checks run real npm and PyPI downloads and an optional sample Gradle build. The app stays online if the Android image fails. Each deployment keeps its release directory for rollback. Check disk usage under /opt/rev9 and remove obsolete releases only after verifying the new one. For optional server-side pricing, store the key in /var/lib/rev9/costpertoken-key readable only by rev9, then restart rev9. The service also supports a freestyle-key file and an ssh-servers directory there.
+
 ## Start locally
 
 ```sh
@@ -202,7 +236,7 @@ Enter the CostPerToken key at the hidden prompt or press Enter to keep the exist
 
 ### Background jobs
 
-On the private Weeny deployment, open **+ → Background jobs**. Select the project directory and saved files, including manifests and any lockfile. Each job copies up to 300 files, 750 KB per file and 2 MB total. The default job runs offline for up to three minutes with Node, npm, Python, TypeScript and Vite.
+On your VPS or private Weeny deployment, open **+ → Background jobs**. Select the project directory and saved files, including manifests and any lockfile. Each job copies up to 300 files, 750 KB per file and 2 MB total. The default job runs offline for up to three minutes with Node, npm, Python, TypeScript and Vite.
 
 The owner can select **Install dependencies before running** or approve a Code or Autopilot request for `runBuild` with `install: true`. The job has eight minutes to install and run the command. Edit the manifest to add packages. Each new job starts empty, so include the install option on every test or build that needs it. The browser sandbox stays offline. The agent requests separate approval to share logs.
 
@@ -212,13 +246,13 @@ The owner can select **Install dependencies before running** or approve a Code o
 
 #### Android debug builds
 
-On an x86-64 Linux host with Docker and enough RAM for an 8 GB container plus the server, run `bash server/terminal/deploy-update.sh --android` to build the optional image with JDK 17, Gradle 8.14.3 and Android SDK 36. Run `node server/terminal/check-builds.mjs --android` to smoke-test the images on the host. Omit the flag on both commands for npm and Python only.
+On an x86-64 Linux host with Docker and enough RAM for an 8 GB container plus the server, run `bash server/vps/deploy.sh --android` on a standalone VPS or `bash server/terminal/deploy-update.sh --android` on Weeny to build the optional image with JDK 17, Gradle 8.14.3 and Android SDK 36. Run `node server/terminal/check-builds.mjs --android` to smoke-test the images on the host. Omit the flag on both commands for npm and Python only.
 
 Select **Build Android debug APK** on a compatible Gradle project with an `:app` module or an Expo app with package.json and app config. Expo prebuild uses a matching bare template if the native folder is missing. The job uses the installed Gradle version. Only approve trusted projects because Expo plugins and Gradle scripts can contact npm, Google Maven, Maven Central and Gradle plugin hosts during the build. Private repositories, missing SDK components or required install scripts can prevent compilation. Jobs have 20 minutes and must produce one signed debug APK up to 128 MiB. Download it from Background jobs. A debug build may require Metro. Verify app startup and backend connectivity separately.
 
 For a review or patch proposal, choose a built-in provider using the hosted relay and select up to 150 KB of text. This sends one billed request with up to 4,096 output tokens. Its usage appears with the job, separate from interactive task budgets. Read the proposal before applying edits. Interactive agent runs still need an open tab for approvals.
 
-Once a job starts you can close the tab. Reopen Background jobs under the same Weeny account to see results or cancel a job. One job runs per account at a time. Up to twelve results are retained in server memory for one hour or until restart. Clear old results to free space.
+Once a job starts you can close the tab. Reopen Background jobs under the same Studio account to see results or cancel a job. One job runs per account at a time. Up to twelve results are retained in server memory for one hour or until restart. Clear old results to free space.
 
 ### Set up private team access
 

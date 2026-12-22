@@ -58,7 +58,7 @@ export function Jobs({ close, keys, profile }: { close: () => void; keys: string
   }
   return <Modal title="Background jobs" close={close}>
     <div className="github-flow">
-      <p className="modal-copy">Jobs keep running when you close this tab. Results stay private to your Weeny account for one hour or until the server restarts.</p>
+      <p className="modal-copy">Jobs keep running when you close this tab. Results stay private to your Studio account for one hour or until the server restarts.</p>
       <label className="form-label">Task<select value={kind} onChange={event => pick(event.target.value as Job['kind'])}>
         {availableBuilds.map(id => <option value={id} key={id}>{builds[id]}</option>)}
         <option value="agent">Ask model for a review or patch</option>

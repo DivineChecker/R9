@@ -30,6 +30,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
   const [availability, setAvailability] = useState<Availability>('checking')
   const [connection, setConnection] = useState<Connection>('closed')
   const freestyle = useAccess(state => state.freestyle)
+  const vps = !!document.querySelector('meta[name="rev9-vps"]')
   const [cloudEnabled, setCloudEnabled] = useState(false)
   const attached = useAccess(state => state.ssh)
   const [servers, setServers] = useState<Server[]>([])
@@ -142,7 +143,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
     if (visible && host.current?.clientWidth) fit.current?.fit()
   }, [visible, availability])
 
-  // Check the current Weeny identity independently of WebSocket pings.
+  // Check the current server identity independently of WebSocket pings.
   // A hidden or disconnected tab cannot keep a shell alive indefinitely.
   useEffect(() => {
     if (connection !== 'open') return
@@ -200,7 +201,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
       }
     }
     client.onerror = () => {
-      if (socket.current === client) setError('Could not connect. Check your Weeny sign-in or close another shell on this account.')
+      if (socket.current === client) setError('Could not connect. Check your Studio sign-in or close another shell on this account.')
     }
     client.onclose = event => {
       if (socket.current !== client) return
@@ -220,7 +221,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
     try {
       await terminalRequest('/logout', {})
     } catch (error) {
-      setError('Session end could not be confirmed. Sign out of Weeny. ' + messageOf(error))
+      setError('Session end could not be confirmed. Sign out of Studio. ' + messageOf(error))
     } finally { setAvailability('locked') }
   }
 
@@ -254,10 +255,11 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
     finally { setPending(false) }
   }
 
-  return <section className="remote-terminal" aria-label="Weeny Linux terminal" hidden={!visible}>
+  return <section className="remote-terminal" aria-label="Remote Linux terminal" hidden={!visible}>
     <header className="remote-terminal-toolbar">
       <IconButton title="Back to execution output" onClick={close}><X size={17} /></IconButton>
       <strong><TerminalIcon size={17} />{server ? server.alias : 'Linux terminal'}</strong>
+      {vps && <form method="post" action="/auth/logout"><button className="cp-action" type="submit">Sign out of Studio</button></form>}
       {availability === 'ready' && <div className="remote-terminal-controls" ref={shellControls}>
         {!server && <button type="button" className="cp-action" disabled={pending} onClick={openCopy}><FolderUp size={16} />Copy workspace</button>}
         {connection === 'closed'
@@ -281,11 +283,11 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
     </div>}
     {availability === 'disabled' && <div className="remote-terminal-empty">
       <h2>Finish terminal setup</h2>
-      <p>Check the configured HTTPS origin and private Weeny route.</p>
+      <p>Check the configured HTTPS origin and private server route.</p>
     </div>}
     {availability === 'locked' && <div className="remote-terminal-empty">
       <h2>Terminal session ended</h2>
-      <p>Use your current Weeny sign-in to open a new session.</p>
+      <p>Use your current Studio sign-in to open a new session.</p>
       <button type="button" className="primary-button" onClick={() => { setError(''); setAvailability('checking') }}>Reopen terminal</button>
     </div>}
     {error && <p className="remote-terminal-status form-error" role="alert">{error}</p>}
@@ -299,7 +301,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
             setNotice('')
             setError('')
           }}>
-          <option value="">Weeny · Linux shell</option>
+          <option value="">Server · Linux shell</option>
           {servers.map(s => <option key={s.id} value={s.id}>{serverName(s)}</option>)}
         </select> : <span>Personal Linux workspace · Network off</span>}
         {server ? <>
@@ -313,7 +315,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
           </details>
         </> : sshEnabled && <details><summary>Add an SSH system</summary>
           <p>On the relay, run this from the Rev9 checkout using the target’s verified public SSH host key. Add the printed client public key to the remote user’s authorized_keys and refresh Studio.</p>
-          <code>weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs /data/rev9-studio-terminal/ssh-servers my-server HOST USER 22 "ssh-ed25519 HOST_PUBLIC_KEY"</code>
+          <code>{vps ? 'runuser -u rev9 -- /opt/rev9/current/node /opt/rev9/current/server/terminal/ssh.mjs /var/lib/rev9/ssh-servers' : 'weeny exec rev9-studio-terminal -- node server/terminal/ssh.mjs /data/rev9-studio-terminal/ssh-servers'} my-server HOST USER 22 "ssh-ed25519 HOST_PUBLIC_KEY"</code>
         </details>}
         {sshEnabled && <button type="button" className="cp-action" disabled={busy && !attached?.temporary}
           onClick={() => attached?.temporary ? useAccess.setState({ ssh: undefined }) : setLogin(true)}>
@@ -332,7 +334,7 @@ export default function RemoteTerminal({ visible, close, keys, busy }: { busy: b
       <p className="remote-terminal-status" role="status">{connection === 'open' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : 'Disconnected'}
         {notice && ' · ' + notice}{connection === 'open' && ' · Shift+Esc for controls'}</p>
     </>}
-    {copy && visible && <Modal title="Copy saved files to Weeny?" close={() => setCopy(null)}>
+    {copy && visible && <Modal title="Copy saved files to the server?" close={() => setCopy(null)}>
       <p className="modal-copy">{copy.files.length} files will be copied to a new directory in the terminal workspace.
         {copy.filtered > 0 && ' ' + copy.filtered + ' entries were filtered or redacted.'}</p>
       <div className="modal-actions">

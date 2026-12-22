@@ -57,7 +57,7 @@ async function request(path: string, body: object, signal?: AbortSignal) {
 
 export async function jobRequest(path: string, body: object = {}, signal?: AbortSignal) {
   const response = await request(path, body, signal)
-  if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Weeny deployment to run background jobs.')
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error('Open the private Studio deployment to run background jobs.')
   return response.json()
 }
 

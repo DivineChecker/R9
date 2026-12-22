@@ -84,8 +84,8 @@ function httpsOrigin(origin) {
   catch { return false }
 }
 
-export function attachTerminal(server, { origin, identify, runtimeFor, ssh, cloudFor, clock = Date.now }) {
-  const configured = httpsOrigin(origin) && typeof identify === 'function'
+export function attachTerminal(server, { origin, localTunnel = false, identify, runtimeFor, ssh, cloudFor, clock = Date.now }) {
+  const configured = (httpsOrigin(origin) || (localTunnel && origin === 'http://localhost:3019')) && typeof identify === 'function'
   const jobs = jobQueue()
   const sessions = new Map()
   const limits = new Map()
@@ -139,11 +139,11 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
     })
     if (req.method === 'GET' && pathname === terminalRoute + '/status') return reply(200, info(session))
     if (!configured) return fail(503, 'Terminal access is disabled.')
-    if (!user) return fail(401, 'Sign in through the private Weeny address.')
+    if (!user) return fail(401, 'Sign in through the private Studio address.')
     if (req.method !== 'POST' || req.headers.origin !== origin ||
         req.headers['x-rev9-account'] !== user.id ||
         req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
-      return fail(403, 'Account or origin mismatch. Reload Studio from the private Weeny address.')
+      return fail(403, 'Account or origin mismatch. Reload Studio from the private Studio address.')
     const path = pathname.slice(terminalRoute.length)
     if (!consume(user.id, 'requests', 90)) return fail(429, 'Too many terminal requests. Wait a minute.')
     try {
@@ -280,7 +280,7 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
           if (!res.destroyed && live(session)) return reply(201, { directory })
           if (!res.destroyed) return fail(401, 'Session expired.')
         } catch {
-          if (!res.destroyed) return fail(503, 'Workspace copy failed. Check the Weeny runtime setup.')
+          if (!res.destroyed) return fail(503, 'Workspace copy failed. Check the Docker runtime setup.')
         } finally { session.copy = undefined }
         return true
       }
@@ -346,7 +346,7 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
     })
     ws.once('close', cleanup)
     ws.once('error', cleanup)
-    child.once('error', () => { report('status', 'The Weeny shell runtime could not start.'); close(1011, 'Shell could not start.') })
+    child.once('error', () => { report('status', 'The Linux shell runtime could not start.'); close(1011, 'Shell could not start.') })
     child.once('close', code => {
       report('exit', 'Shell exited with code ' + (code ?? 'unknown') + '.')
       close(1000, 'Shell closed.')
@@ -367,5 +367,5 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
     for (const client of wss.clients) client.terminate()
     wss.close()
   })
-  return { route }
+  return { route, signOut(req) { end(authorized(req, identify(req))) } }
 }
