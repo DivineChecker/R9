@@ -38,6 +38,7 @@ test('the worker reads allowlisted assets only during Python initialization', as
   const runtime = {
     loadedPackages: {},
     async loadPackage(packages) {
+      assert.deepEqual(messages, [])
       assert.deepEqual(packages, names)
       this.loadedPackages = Object.fromEntries(packages.map(name => [name === 'pillow' ? 'Pillow' : name, 'bundled']))
     },
@@ -45,6 +46,7 @@ test('the worker reads allowlisted assets only during Python initialization', as
     setStderr() {},
     FS: { mkdirTree() {}, chdir() {}, lstat: () => ({ mode: 0 }), isDir: () => true, readdir: () => [] },
     async runPythonAsync() {
+      assert.deepEqual(messages, [{ kind: 'pythonReady', runId: 'python-packages' }])
       await assert.rejects(scope.fetch('https://runtime.invalid/pyodide.js'), /Network access is disabled/)
       await assert.rejects(scope.fetch('https://example.invalid/'), /Network access is disabled/)
       assert.throws(() => scope.importScripts('https://runtime.invalid/pyodide.js'), /Network access is disabled/)
@@ -69,7 +71,10 @@ test('the worker reads allowlisted assets only during Python initialization', as
     assets: { 'pyodide.js': new TextEncoder().encode('local').buffer },
     packages: names, runId: 'python-packages', limits,
   } })
-  assert.deepEqual(messages, [{ kind: 'done', ok: true, outputs: [], runId: 'python-packages' }])
+  assert.deepEqual(messages, [
+    { kind: 'pythonReady', runId: 'python-packages' },
+    { kind: 'done', ok: true, outputs: [], runId: 'python-packages' },
+  ])
 })
 
 test('Vite includes the restricted lock and all runtime binaries in its build output', async () => {

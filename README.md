@@ -194,7 +194,7 @@ Use Left and Right or Home and End to move between workspace tabs. Press Escape 
 
 Python runs and Python tests include NumPy 2.0.2, pandas 2.2.3, Matplotlib 3.8.4, and Pillow 10.2.0 (`import PIL`), plus their pinned dependencies. Import them directly in Python. Matplotlib uses the Agg backend so plots can be saved to workspace files.
 
-Both builds embed the restricted Pyodide lock in the app and emit hashed Python binaries in `dist/client/assets/`. Deploy the entire `dist/client/` directory together. The browser fetches the binaries from the same origin and verifies their SHA-256 hashes before starting the isolated worker. Python code runs with network access disabled and the package set is fixed. See [wheel provenance](vendor/pyodide/README.md).
+Both builds embed the restricted Pyodide lock in the app and emit hashed Python binaries in `dist/client/assets/`. Deploy the entire `dist/client/` directory together. The browser fetches the binaries from the same origin and verifies their SHA-256 hashes before starting the isolated worker. The worker has up to 120 seconds to initialize Python, load packages and prepare files. The 30-second execution limit begins when that setup finishes. Python code runs with network access disabled and the package set is fixed. See [wheel provenance](vendor/pyodide/README.md).
 
 ## Tests
 

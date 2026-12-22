@@ -81,6 +81,10 @@ function runner(taskId: string | null, signal: AbortSignal, input: ExecInput, or
             if (message?.kind === 'done') {
               if (message.runId !== data.runId) return;
               worker.terminate();
+            } else if (message?.kind === 'pythonReady') {
+              if (message.runId !== data.runId || data.input.language !== 'python') return;
+              port.postMessage({ kind: 'pythonReady' });
+              return;
             } else if (!['stdout','stderr'].includes(message?.kind) || typeof message.text !== 'string') return;
             port.postMessage(message);
           };
@@ -111,11 +115,21 @@ function runner(taskId: string | null, signal: AbortSignal, input: ExecInput, or
       resolve({ ok, stdout, stderr, ...(pendingFiles ? { pendingFiles } : {}) })
     }
     const abort = () => finish(false, 'Execution stopped.')
-    const seconds = input.language === 'python' ? 30 : 10
-    const timer = window.setTimeout(() => finish(false, `Execution timed out after ${seconds} seconds.`), seconds * 1000)
+    let startingPython = input.language === 'python'
+    const deadline = (seconds: number, stage: string) =>
+      window.setTimeout(() => finish(false, `${stage} timed out after ${seconds} seconds.`), seconds * 1000)
+    let timer = startingPython ? deadline(120, 'Python startup') : deadline(10, 'Execution')
     if (signal.aborted) { abort(); return }
     signal.addEventListener('abort', abort, { once: true })
     channel.port1.onmessage = ({ data }) => {
+      if (finished) return
+      // A second ready message must never extend a running program's time limit.
+      if (data?.kind === 'pythonReady' && startingPython) {
+        startingPython = false
+        clearTimeout(timer)
+        timer = deadline(30, 'Execution')
+        return
+      }
       if (data?.kind === 'done') {
         try {
           const pending = useRuntime.getState().pending

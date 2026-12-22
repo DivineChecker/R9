@@ -143,6 +143,8 @@ export function workerProgram(runJavascriptTests?: typeof javascriptTests) {
             }
           }
         }
+        // Only signal readiness once the trusted runtime, packages and project files are loaded.
+        send({ kind: 'pythonReady', runId })
         if (input.compileOnly) {
           const path = JSON.stringify(input.path)
           await python.runPythonAsync(`with open(${path}, "rb") as source:\n    compile(source.read(), ${path}, "exec")\n`)
