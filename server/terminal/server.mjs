@@ -18,7 +18,8 @@ import { attachTerminal } from './service.mjs'
 
 const root = fileURLToPath(new URL('../../dist/client/', import.meta.url))
 const port = Number(process.env.REV9_TERMINAL_PORT ?? '3019')
-const origin = process.env.REV9_TERMINAL_ORIGIN ?? ''
+const quick = process.env.REV9_CF_MODE === 'quick'
+const origin = (quick && process.env.REV9_QUICK_ORIGIN) || process.env.REV9_TERMINAL_ORIGIN || ''
 const vps = process.env.REV9_DEPLOYMENT === 'vps' ? vpsAuth(origin, process.env.REV9_OWNER_KEY_HASH) : null
 delete process.env.REV9_OWNER_KEY_HASH
 const configDir = vps ? process.env.REV9_DATA_DIR : process.env.WEENY_DATA_DIR

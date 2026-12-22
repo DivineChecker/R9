@@ -26,7 +26,7 @@ test('direct HTTPS accepts only public IPv4 values before building proxy configu
   }
 })
 
-for (const origin of ['https://studio.example.org', 'http://localhost:3019', 'https://192.0.2.15']) {
+for (const origin of ['https://studio.example.org', 'http://localhost:3019', 'https://192.0.2.15', 'https://rev9-test.trycloudflare.com']) {
   test('VPS owner login gates Studio and terminal at ' + origin, async t => {
     let now = 1
     const auth = vpsAuth(origin, hash, () => now)

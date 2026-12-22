@@ -11,6 +11,7 @@ SupplementaryGroups=docker
 WorkingDirectory=/opt/rev9/current
 Environment=HOME=/var/lib/rev9 REV9_DEPLOYMENT=vps REV9_DATA_DIR=/var/lib/rev9
 EnvironmentFile=/opt/rev9/current/vps.env
+EnvironmentFile=-/run/rev9-cloudflare/quick.env
 ExecStart=/opt/rev9/current/node server/terminal/server.mjs
 Restart=on-failure
 RestartSec=5

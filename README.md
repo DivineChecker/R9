@@ -8,6 +8,26 @@ This single-owner setup runs independently of Weeny. Use a trusted checkout on a
 
 Run as root on the VPS. The installer adds missing Docker, Python, curl, OpenSSL and SSH client packages using apt. It builds the committed checkout in Docker and installs Node and the app under /opt/rev9. Studio listens on 127.0.0.1:3019. Keep port 3019 closed to the internet. The optional Android image builds after Studio passes its login check. Leave off `--android` for the smaller installation.
 
+### Cloudflare Tunnel when ports 80 and 443 are busy
+
+The connector uses an outbound connection to Cloudflare and forwards requests to HTTP on 127.0.0.1:3019. Leave inbound ports closed for Studio. Allow outbound DNS, HTTPS and Cloudflare Tunnel traffic on port 7844. The public login page requires the Studio owner key. Cloudflare terminates HTTPS. Keep both the key and any connector token private.
+
+For a [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) without a domain, run these commands as root on the VPS.
+
+```bash
+[ -d /root/R9/.git ] || git clone https://github.com/DivineChecker/R9.git /root/R9
+cd /root/R9 && git switch main && git pull --ff-only origin main
+bash server/vps/deploy.sh --cf --android
+```
+
+The installer prints the HTTPS address after checking the login page. Use `cat /etc/rev9/owner-key` privately to read your login key. To look up the current address after a restart, run `bash /opt/rev9/current/server/vps/cloudflare.sh url`.
+
+A Quick Tunnel is temporary. Ordinary app updates keep the running connector. Restarting the connector or rebooting the server can change the URL. Studio picks up the new origin and restarts, ending sessions and jobs. Browser files and chats stay associated with the old address. Export projects regularly. Quick Tunnels lack server-sent events, so the hosted model relay requests complete replies. Long requests can time out. Direct provider connections keep their existing behavior.
+
+For a stable hostname and streaming, [create a dedicated named tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) and add a published application route from your hostname to `http://127.0.0.1:3019`. Leave the Host header override blank. Run `bash server/vps/deploy.sh --cf studio.example.com --android` with your hostname and paste just the tunnel token at the hidden prompt. The installer stores it under /etc/rev9 and mounts it read-only into the connector. Only use a new dedicated token here. If a connector is already running on the VPS, add the route to that connector and deploy with `--origin https://studio.example.com --android` to keep managing it yourself.
+
+For managed tunnels, check `systemctl status rev9-cloudflare --no-pager` and `journalctl -u rev9-cloudflare -n 30 --no-pager`. A Cloudflare Access sign-in challenge can prevent the public login check from passing. Updates remember the selected mode. Switching to a different deployment method stops only Studio's managed connector.
+
 ### Direct HTTPS on the public VPS IP
 
 Allow inbound TCP 80 and 443 at the host and provider firewalls. Both ports must be free for initial setup. Port 80 is used for certificate validation and renewal. An Nginx container serves HTTPS on 443, including terminal WebSockets and streamed responses. The installer does not open firewall ports or displace an existing web server.

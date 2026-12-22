@@ -9,29 +9,45 @@ config=/etc/rev9
 origin=''
 ip=''
 was_ip=''
+cf=''
+was_cf=''
+was_origin=''
 android=no
 while (( $# )); do
+  if [[ $1 != --android && ( $ip || $origin || $cf ) ]]; then die 'Select one deployment mode.'; fi
   case "$1" in
     --android) android=yes ;;
+    --cf)
+      cf=quick
+      if (( $# > 1 )) && [[ $2 != --* ]]; then
+        shift
+        cf=named
+        origin=$(bash server/vps/cloudflare.sh hostname "$1")
+      fi
+      ;;
     --ip)
       ip=auto
       if (( $# > 1 )) && [[ $2 != --* ]]; then shift; ip=$1; fi
       ;;
     --origin) shift; origin=${1:?Expected an HTTPS origin} ;;
     --tunnel) origin=http://localhost:3019 ;;
-    *) die "Usage: bash server/vps/deploy.sh [--android] [--ip [IPV4] | --origin https://studio.example.com | --tunnel]" ;;
+    *) die "Usage: bash server/vps/deploy.sh [--android] [--cf [HOSTNAME] | --ip [IPV4] | --origin https://studio.example.com | --tunnel]" ;;
   esac
   shift
 done
 [[ $EUID == 0 ]] || die 'Run this installer as root.'
-[[ ! $ip || ! $origin ]] || die 'Choose one of --ip, --origin or --tunnel.'
 if [[ -f $root/current/vps.env ]]; then
+  was_cf=$(sed -n 's/^REV9_CF_MODE=//p' "$root/current/vps.env")
+  was_origin=$(sed -n 's/^REV9_TERMINAL_ORIGIN=//p' "$root/current/vps.env")
   was_ip=$(sed -n 's/^REV9_MANAGED_IP=//p' "$root/current/vps.env")
 fi
-if [[ ! $origin && ! $ip && -f $root/current/vps.env ]]; then
+if [[ ! $origin && ! $ip && ! $cf ]]; then
   ip=$was_ip
-  origin=$(sed -n 's/^REV9_TERMINAL_ORIGIN=//p' "$root/current/vps.env")
+  cf=$was_cf
+  origin=$was_origin
 fi
+# Fail closed until cloudflared publishes the exact hostname.
+if [[ $cf == quick ]]; then origin=https://pending.invalid; fi
 origin=${origin:-http://localhost:3019}
 [[ $origin == http://localhost:3019 || $origin =~ ^https://[a-z0-9.-]+(:[1-9][0-9]{0,4})?$ ]] || die 'Use --tunnel or a lowercase HTTPS origin without a path.'
 [[ -d /run/systemd/system ]] || die 'This installer needs systemd on the VPS.'
@@ -74,6 +90,7 @@ hash=$(printf %s "$key" | sha256sum | cut -d' ' -f1)
 unset key
 id rev9 >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/rev9 --shell /usr/sbin/nologin rev9
 install -d -m 0700 -o rev9 -g rev9 /var/lib/rev9
+if [[ $cf ]]; then bash server/vps/cloudflare.sh prepare "$cf" "$origin" "$was_origin"; fi
 if [[ $ip ]]; then bash server/vps/ip-https.sh prepare "$ip"; fi
 docker build -t rev9-workspace:2026-12 server/terminal
 
@@ -95,7 +112,7 @@ chmod 0755 "$release"
 test -s "$release/dist/client/index.html"
 runuser -u rev9 -- "$release/node" --version
 runuser -u rev9 -G docker -- docker info >/dev/null || die 'The service user cannot reach the local Docker daemon.'
-(umask 077; printf 'REV9_TERMINAL_ORIGIN=%s\nREV9_OWNER_KEY_HASH=%s\nREV9_MANAGED_IP=%s\n' "$origin" "$hash" "$ip" > "$release/vps.env")
+(umask 077; printf 'REV9_TERMINAL_ORIGIN=%s\nREV9_OWNER_KEY_HASH=%s\nREV9_MANAGED_IP=%s\nREV9_CF_MODE=%s\n' "$origin" "$hash" "$ip" "$cf" > "$release/vps.env")
 previous=$(readlink -f "$root/current" || true)
 install -m 0644 server/vps/rev9.service /etc/systemd/system/rev9.service
 systemctl daemon-reload
@@ -103,6 +120,9 @@ systemctl enable rev9.service
 activate() {
   local target
   target=$(sed -n 's/^REV9_TERMINAL_ORIGIN=//p' "$1/vps.env")
+  if [[ $target == https://pending.invalid && -s /run/rev9-cloudflare/quick.env ]]; then
+    target=$(sed -n 's/^REV9_QUICK_ORIGIN=//p' /run/rev9-cloudflare/quick.env)
+  fi
   ln -s "$1" "$root/.next-$$"
   mv -Tf "$root/.next-$$" "$root/current"
   systemctl restart rev9.service || return 1
@@ -120,15 +140,20 @@ if ! activate "$release"; then
   fi
   die 'Studio did not pass the login check.'
 fi
+if [[ $was_cf && ! $cf ]]; then bash server/vps/cloudflare.sh stop; fi
 if [[ $ip ]]; then
   bash server/vps/ip-https.sh start "$ip"
 elif [[ $was_ip ]]; then
   bash server/vps/ip-https.sh stop
 fi
+if [[ $cf ]]; then
+  bash server/vps/cloudflare.sh start "$cf" "$was_cf" "$origin" "$was_origin"
+  origin=$(bash server/vps/cloudflare.sh url)
+fi
 echo "Studio is ready at $origin. Read the login key privately with: cat /etc/rev9/owner-key"
 if [[ $origin == http://localhost:3019 ]]; then
   echo 'On your computer run: ssh -N -L 127.0.0.1:3019:127.0.0.1:3019 root@YOUR_VPS_IP'
-elif [[ ! $ip ]]; then
+elif [[ ! $ip && ! $cf ]]; then
   echo 'Forward this HTTPS origin to 127.0.0.1:3019, preserving Host and WebSocket upgrades.'
 fi
 if [[ $android == yes ]]; then

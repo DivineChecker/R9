@@ -60,6 +60,18 @@ export async function relayRev9(request, send = (url, init) => globalThis.fetch(
         body.set(chunk, offset)
         offset += chunk.byteLength
       }
+      // Quick Tunnels do not support SSE. Direct browser calls and named
+      // tunnels keep their usual streaming behavior.
+      if (url.hostname.endsWith('.trycloudflare.com')) {
+        let payload
+        try { payload = JSON.parse(new TextDecoder().decode(body)) }
+        catch { return jsonError(400, 'Invalid JSON request.') }
+        if (payload?.stream === true) {
+          payload.stream = false
+          delete payload.stream_options
+          body = new TextEncoder().encode(JSON.stringify(payload))
+        }
+      }
     }
     const upstream = await send(upstreamURL.href, {
       method: request.method, body, redirect: 'manual',
