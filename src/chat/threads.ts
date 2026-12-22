@@ -8,6 +8,8 @@ const legacyOutputLimit = 'The response reached its output limit. Ask the agent 
 
 export function continuationOptions(item: Chat, fallback: ChatOptions): ChatOptions | undefined {
   if (item.role !== 'assistant') return
+  if (item.pausedCode) return item.pausedCode.options
+  if (item.text === 'Model round limit reached.') return { ...fallback, mode: 'Code' }
   if (item.outputLimit && item.outputLimit.mode !== 'Autopilot') return item.outputLimit
   if (item.text === legacyOutputLimit || item.text.endsWith('\n\n' + legacyOutputLimit)) {
     return fallback.mode === 'Autopilot' ? { ...fallback, mode: 'Code' } : fallback

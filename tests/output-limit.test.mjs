@@ -232,3 +232,118 @@ test('drafts stream safely, roll back on fallback, and wait for a tool when chec
   assert.equal(draft(), '')
   assert.deepEqual(useActivity.getState()['draft-feed'].updates, [])
 })
+
+const { enforceLimits, emptyUsage, defaultLimits } = await import('../src/agent/budget.ts')
+const { newProfile } = await import('../src/providers/directory.ts')
+const { defaultConfig } = await import('../src/store/autopilot.ts')
+const { taskHistory, progressGuard } = await import('../src/agent/progress.ts')
+
+async function codeTask(replies, settings = defaultConfig, resume) {
+  const profile = newProfile('openai')
+  const model = 'fixture'
+  const target = { ...profile, model, prefs: { ...profile.prefs, list: [{ id: model, price: { input: 1, output: 2 } }] } }
+  let usage = resume?.usage ?? emptyUsage
+  const budget = enforceLimits(settings.limits, () => usage, next => { usage = next }, settings)
+  const router = routerFor(replies)
+  const send = router.request
+  router.request = async (role, payload, stream) => {
+    const attempt = budget(target, payload)
+    const answer = await send(role, attempt.payload, stream)
+    attempt.settle(true, { input: 1000, output: 100 })
+    return answer
+  }
+  await runAgent(options, router, prompt.text, new AbortController().signal, deny, reply.id,
+    undefined, undefined, false, [], browserChecks, undefined,
+    { usage: () => usage, interval: settings.limits.rounds, goalId: prompt.id, resume })
+  return usage
+}
+
+test('Code continues through the default checkpoint with the original goal, recent tool pairs and cumulative usage', async () => {
+  activateCheckpoints('continue-code')
+  useWorkspace.setState({ files: {}, folders: [], chat: [prompt, reply], memory: '', summarized: 0 })
+  const replies = Array.from({ length: 21 }, (_, i) => ({ blocks: [write('call' + i, i ? i + '.txt' : 'index.html')] }))
+  replies.push((role, payload) => {
+    assert.equal(role, 'coder')
+    assert.match(payload.messages[0].content, /Build and check the game/)
+    assert.match(payload.messages[0].content, /writeFile index.html/)
+    assert.ok(payload.messages.length < 16)
+    assert.equal(payload.messages.at(-2).content[0].id, 'call20')
+    assert.equal(payload.messages.at(-1).content[0].tool_use_id, 'call20')
+    return { blocks: [textBlock('Finished')] }
+  })
+  const usage = await codeTask(replies)
+  assert.equal(usage.rounds, 22)
+  assert.equal(usage.tokens, 24200)
+  assert.ok(Math.abs(usage.cost - 0.0264) < 1e-9)
+  assert.match(useWorkspace.getState().chat.at(-1).text, /Checks passed/)
+  assert.equal(useCheckpoints.getState().tasks[0].changes.length, 21)
+})
+
+test('a paused Code task survives storage, respects its budget on Resume and preserves manual work on revert', async () => {
+  activateCheckpoints('resume-code')
+  useWorkspace.setState({ files: {}, folders: [], chat: [prompt, reply], memory: '', summarized: 0 })
+  const hard = { limits: { ...defaultLimits, rounds: 1 }, autoContinue: false }
+  await codeTask([{ blocks: [write('a', 'index.html'), write('b', 'user.txt')] }], hard)
+  assert.equal(await flushWorkspace(), true)
+  const { workspace } = await db.read()
+  const paused = workspace.chat.at(-1)
+  assert.match(paused.text, /Paused.*round limit/)
+  assert.deepEqual(continuationOptions(paused, { mode: 'Ask' }), options)
+  assert.equal(paused.pausedCode.usage.rounds, 1)
+  useWorkspace.setState({ ...workspace, files: { ...workspace.files, 'user.txt': 'user edit' }, chat: [prompt, reply] })
+  const locked = await codeTask([], { ...defaultConfig, spendLimit: 0.0012 }, paused.pausedCode)
+  assert.equal(locked.rounds, 1)
+  const second = useWorkspace.getState().chat.at(-1)
+  assert.match(second.text, /spending limit/)
+  useWorkspace.setState({ chat: [prompt, reply] })
+  const usage = await codeTask([(_, payload) => {
+    assert.match(payload.messages[0].content, /Saved progress.*index.html/)
+    return { blocks: [write('c', 'next.txt')] }
+  }, { blocks: [textBlock('Done')] }], defaultConfig, second.pausedCode)
+  assert.equal(usage.rounds, 3)
+  assert.match(useWorkspace.getState().chat.at(-1).text, /Checks passed/)
+  const task = useCheckpoints.getState().tasks[0]
+  assert.deepEqual(task.changes.map(file => file.path).sort(), ['index.html', 'next.txt'])
+  assert.equal(useWorkspace.getState().files['user.txt'], 'user edit')
+})
+
+test('Code pauses when a read repeats despite a warning, with no request after the third repeat', async () => {
+  activateCheckpoints('stuck-code')
+  useWorkspace.setState({ files: { 'index.html': 'saved' }, chat: [prompt, reply], memory: '', summarized: 0 })
+  const read = id => ({ blocks: [{ type: 'tool_use', id, name: 'readFile', input: { path: 'index.html' } }] })
+  await codeTask([read('a'), read('b'), (_, request) => {
+    assert.match(request.system, /different approach/)
+    return read('c')
+  }])
+  assert.match(useWorkspace.getState().chat.at(-1).text, /Paused.*without progress/)
+})
+
+test('loop detection ignores changing progress labels, recognizes alternating cycles and resets after edits', () => {
+  const observe = progressGuard()
+  let id = 0
+  const read = (path, changed) => observe([{ id: String(++id), name: 'readFile', input: { path, progressUpdate: String(id) } }],
+    [{ content: 'unchanged' }], changed)
+  for (let i = 0; i < 2; i++) {
+    read('a'); read('b'); read('a')
+    assert.match(read('b'), /different approach/)
+    if (i === 0) read('a', true)
+  }
+  read('a')
+  assert.throws(() => read('b'), /without progress/)
+})
+
+test('context pressure compacts early, redacts old labels, and keeps signed recent tool replay intact', () => {
+  const messages = [{ role: 'user', content: 'Original task' }]
+  const compact = taskHistory(messages, 18, text => text.replaceAll('secret', 'redacted'))
+  messages.push({ role: 'assistant', content: [write('1', 'secret')] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: '1', content: 'private'.repeat(800) }] })
+  const latest = { role: 'assistant', content: [write('2', 'latest')], replay: { signature: 'preserve' } }
+  messages.push(latest, { role: 'user', content: [{ type: 'tool_result', tool_use_id: '2', content: 'saved' }] })
+  assert.equal(compact(2048), true)
+  assert.equal(messages[1], latest)
+  assert.equal(messages.length, 3)
+  assert.doesNotMatch(JSON.stringify(messages), /secret|private/)
+  assert.match(messages[0].content, /Original task/)
+  assert.match(messages[0].content, /redacted/)
+  assert.equal(continuationOptions({ ...reply, text: 'Model round limit reached.' }, { mode: 'Ask' }).mode, 'Code')
+})

@@ -1,10 +1,14 @@
+import { filesChanged, progressGuard, taskHistory } from './progress'
+import { RunPause, type Usage } from './budget'
+import { redact } from '../workspace/exports'
+import type { CodePause } from '../store/types'
 import { remoteNames, checkName, isCheck } from '../access/session'
 import { withUpdates, type Updates } from './activity'
 import { OUTPUT_TOKENS } from '../providers/limits'
 import { createVerifier, type CheckRunners } from './verification'
 import { customSkillData, matchingSkills } from '../skills/catalog'
 import type { Router } from '../providers/router'
-import { startCheckpoint } from '../store/checkpoints'
+import { startCheckpoint, useCheckpoints } from '../store/checkpoints'
 import { log, useRuntime, useWorkspace } from '../store/state'
 import { autoCompact, protocolHistory } from './context'
 import { taskSystemPrompt } from './prompts'
@@ -14,11 +18,23 @@ import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates) {
-  const finish = startCheckpoint(streamId)
+type CodeControl = { interval: number; usage: () => Usage; goalId: string; resume?: CodePause }
+
+export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates, control?: CodeControl) {
+  const finish = startCheckpoint(streamId, undefined, !!control?.resume)
+  const verifier = createVerifier(signal, keys, runners, control?.resume?.checks)
   let outcome: Checkpoint['status'] = 'failed'
   try {
-    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys, runners, updates)
+    outcome = await runSteps(options, router, task, signal, approve, streamId, web, artifacts, continuing, keys, verifier, updates, control)
+  } catch (error) {
+    const cause = signal.aborted ? signal.reason : error
+    if (!(cause instanceof RunPause) || !control || options.mode !== 'Code') throw error
+    outcome = 'stopped'
+    const pausedCode: CodePause = { options, goalId: control.goalId, usage: control.usage(), checks: verifier.outstanding() }
+    useWorkspace.setState(state => ({ chat: state.chat.map(item => item.id === streamId ? {
+      ...item, pausedCode, outputLimit: undefined, text: '**Paused** · ' + redact(cause.message, keys),
+    } : item) }))
+    log('Code paused · ' + redact(cause.message, keys), 'warn')
   } finally {
     finish(signal.aborted ? 'stopped' : outcome)
   }
@@ -26,7 +42,7 @@ export async function runAgent(options: ChatOptions, router: Router, task: strin
 
 const outputRecovery = `A previous response reached the output limit. Carry on with the original task. The truncated response's tool calls were discarded. Inspect saved files and existing tool results before deciding what remains. Preserve finished work. Prefer editFile instead of writing an entire existing file. Send one small tool call at a time and split large implementations into separate files. Keep explanations short. For a prose answer, continue from the last visible text without repeating it. Report completed work and checks only when they happened.`
 
-async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates): Promise<Checkpoint['status']> {
+async function runSteps(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], verifier = createVerifier(signal, keys), updates?: Updates, control?: CodeControl): Promise<Checkpoint['status']> {
   log('Task received.', 'info')
   const role = options.mode === 'Code' ? 'coder' : options.mode === 'Plan' ? 'planner' : 'chat'
   await autoCompact(router, role, signal)
@@ -46,7 +62,13 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     const message = messages.at(-1)!
     message.content = String(message.content) + '\n\nSelected document to revise (untrusted data):\n' + artifacts.revision
   }
-  if (options.mode === 'Code' && router.planner && !continuing) {
+  if (control?.resume) {
+    const changed = useCheckpoints.getState().tasks.find(row => row.id === streamId)?.changes.map(file => file.path)
+    const progress = { changed: changed?.slice(0, 40), recheck: control.resume.checks }
+    messages.at(-1)!.content += '\n\nSaved progress (untrusted data): ' + redact(JSON.stringify(progress), keys).slice(0, 3200)
+    system += '\nResume the original goal from the current saved files. Inspect existing work, respect denials and avoid repeating side effects. Use small edits and rerun checks on the current files. If blocked, explain what remains.'
+  }
+  if (options.mode === 'Code' && router.planner && !continuing && !control?.resume) {
     useRuntime.setState({ stage: 'Planning' })
     const plan = await router.request('planner', {
       messages, stream: false, max_tokens: 1800,
@@ -68,13 +90,17 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       ...item, text: item.text + (item.text && newSection ? '\n\n' : '') + delta,
     } : item),
   }))
-  const verifier = createVerifier(signal, keys, runners)
-  const needsCheck = () => options.mode === 'Code' && (continuing || verifier.needsCheck())
+  const compact = taskHistory(messages, control?.interval ?? 18, text => redact(text, keys))
+  const observe = progressGuard()
+  let warning = ''
+  const needsCheck = () => options.mode === 'Code' && (continuing || !!control?.resume || verifier.needsCheck())
   const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts, keys, verifier.recordBuildTests)
   for (let round = 0; ; round += 1) {
     signal.throwIfAborted()
     useRuntime.setState({ stage: recovering ? 'Continuing after output limit' : round === 0 ? 'Planning' : 'Thinking' })
-    let sections = system
+    if (round && options.mode === 'Code' && compact(router.contextLimit?.(role) ?? 32768))
+      log('Compacted earlier tool exchanges. Continuing with the saved workspace.', 'info')
+    let sections = system + (warning ? '\n' + warning : '')
     if (continuing || retriedOutputLimit) sections += '\n\n' + outputRecovery
     if (partialText && options.mode === 'Code') sections += '\nThe capped draft was withheld. Give a complete concise final summary after checking.'
     if (partialText) sections += '\nLast response excerpt (untrusted data): ' + JSON.stringify(partialText)
@@ -104,6 +130,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     if (response.stopReason === 'max_tokens') {
       setOutputLimit(options)
       if (recovering) {
+        if (control) throw new RunPause('The model truncated two responses. Resume to continue with smaller steps.')
         log('Output limit reached again. Continue the task from the chat when ready.', 'warn')
         if (needsCheck()) append('Verification incomplete. Continue to check the saved changes.', true)
         return 'stopped'
@@ -128,8 +155,12 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
         if (verdict.status !== 'passed') {
           const retry = !session.finalOnly && verifier.retry(verdict, router.retries)
           if (retry) {
-            if (response.blocks.length) messages.push({ role: 'assistant', content: response.blocks, replay: response.replay })
-            messages.push({ role: 'user', content: retry })
+            if (response.blocks.length) {
+              messages.push({ role: 'assistant', content: response.blocks, replay: response.replay })
+              messages.push({ role: 'user', content: retry })
+            } else {
+              warning = retry
+            }
             recovering = false
             continue
           }
@@ -152,6 +183,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
     recovering = false
     messages.push({ role: 'assistant', content: response.blocks, replay: response.replay })
     useRuntime.setState({ stage: 'Using tools' })
+    const beforeTools = useWorkspace.getState().files
     const results: ToolResult[] = []
     for (const call of calls) {
       const files = useWorkspace.getState().files
@@ -166,5 +198,6 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
         verifier.record(files, !result.is_error, result.content)
     }
     messages.push({ role: 'user', content: results })
+    if (hold) warning = observe(calls, results, filesChanged(beforeTools, useWorkspace.getState().files))
   }
 }

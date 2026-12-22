@@ -64,13 +64,13 @@ test('model claims, ordinary runs and stale checks cannot verify a goal', async 
   assert.equal(verification(stale.current().checks, await workspaceVersion()), false)
 })
 
-test('second identical error requires a new approach, third stops the task', async () => {
+test('second identical error requires a new approach, third pauses the task', async () => {
   const run = scenario([[plan(), check()], [check()], payload => {
     assert.match(JSON.stringify(payload.messages), /change approach/)
     return [check(), edit('should not write')]
   }], { execute: async () => ({ ok: false, stdout: '', stderr: 'Assertion failed' }) })
   const result = await run.start()
-  assert.equal(result.status, 'limited')
+  assert.equal(result.status, 'paused')
   assert.match(result.reason, /same failure occurred three times/)
   assert.equal(useWorkspace.getState().files['main.js'], 'initial')
 })
@@ -245,4 +245,25 @@ test('Autopilot summarizes older turns and keeps one copy of its live goal', asy
   const outcome = await run.start()
   assert.equal(outcome.status, 'verified', outcome.reason)
   assert.equal(useWorkspace.getState().summarized, 2)
+})
+
+test('Autopilot retains its plan through compaction and exits on verified completion', async () => {
+  const run = scenario([[plan()], ...Array.from({ length: 20 }, (_, i) => [edit('revision ' + i)]), payload => {
+    assert.match(payload.messages[0].content, /Verify behavior/)
+    assert.match(payload.messages[0].content, /Implement and test/)
+    assert.match(payload.messages[0].content, /Earlier actions/)
+    assert.ok(payload.messages.length < 16)
+    return [check(), call('updateStep', { step: 1, status: 'done' }), finish()]
+  }])
+  const result = await run.start()
+  assert.equal(result.status, 'verified', result.reason)
+  assert.equal(useWorkspace.getState().files['main.js'], 'revision 19')
+})
+
+test('Autopilot pauses repeated empty turns without marking incomplete work successful', async () => {
+  const run = scenario([[plan()], [], [], [], [edit('unreachable')]])
+  const result = await run.start()
+  assert.equal(result.status, 'paused')
+  assert.match(result.reason, /without progress/)
+  assert.equal(useWorkspace.getState().files['main.js'], 'initial')
 })

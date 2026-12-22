@@ -1,3 +1,5 @@
+import type { Usage } from '../agent/budget'
+import type { PendingChecks } from '../agent/verification'
 import type { Skill } from '../skills/catalog'
 import type { GitHubSource } from '../github/repository'
 
@@ -6,7 +8,9 @@ import type { Artifact } from '../artifacts/spec'
 import type { ChatOptions } from '../agent/types'
 
 export type FilesMap = Record<string, string>
+export type CodePause = { options: ChatOptions; usage: Usage; checks: PendingChecks; goalId: string }
 export type Chat = {
+  pausedCode?: CodePause
   id: string; role: 'user' | 'assistant'; text: string
   webSources?: { title: string; url: string }[]; artifacts?: Artifact[]; outputLimit?: ChatOptions
 }

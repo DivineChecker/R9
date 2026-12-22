@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { compareTask, latestTasks, snapshot, preserveLaterEdits, type Checkpoint, type Snapshot } from '../workspace/checkpoints'
+import { contentAt, planRevert, compareTask, latestTasks, snapshot, preserveLaterEdits, type Checkpoint, type Snapshot } from '../workspace/checkpoints'
 import { useWorkspace } from './state'
 import type { Baseline } from './projectTypes'
 import type { WorkspaceDb } from './workspaceDb'
@@ -100,12 +100,24 @@ export function recordManualSave(path: string, content: string) {
   }
 }
 
-export function startCheckpoint(id: string, durable?: Baseline) {
+// Rebuild the starting snapshot from the previous Code diff, excluding any
+// paths the user changed or reverted while the task was paused.
+export function resumeCodeSnapshot(id: string) {
+  const task = useCheckpoints.getState().tasks.find(item => item.id === id)
+  const current = useWorkspace.getState()
+  if (!task) return
+  const changes = task.changes.filter(file => contentAt(current.files, file.path) === file.after)
+  const before = planRevert({ ...task, changes }, current).next
+  return before ? { before, created: task.created } : undefined
+}
+
+export function startCheckpoint(id: string, durable?: Baseline, resumeCode = false) {
   const scope = context
-  const before = durable?.before ?? snapshot(useWorkspace.getState())
+  const prior = resumeCode ? resumeCodeSnapshot(id) : undefined
+  const before = durable?.before ?? prior?.before ?? snapshot(useWorkspace.getState())
   activeSnapshot = before
   activeBaseline = durable
-  const created = durable?.created ?? Date.now()
+  const created = durable?.created ?? prior?.created ?? Date.now()
   return (status: Checkpoint['status']) => {
     if (activeSnapshot === before) { activeSnapshot = undefined; activeBaseline = undefined }
     const record = compareTask(id, created, status, before, useWorkspace.getState())

@@ -52,7 +52,8 @@ export function createDelegation({ get, update, signal, approve, openRouter, cle
         const paths = [...new Set(call.input.files.map(checkedPath))]
         if (paths.some(path => clean(path) !== path)) throw new Error('Use assigned paths without sensitive values.')
         const model = call.input.model === undefined ? undefined : textParam(call.input, 'model', 250).trim()
-        if (rows().length >= get().config.limits.rounds) throw new Error('The task already has as many agents as its round limit.')
+        const reportLimit = get().config.autoContinue === false ? get().config.limits.rounds : 100
+        if (rows().length >= reportLimit) throw new Error('The agent report limit was reached. Complete the rest directly.')
         const agent: AgentStatus = { id: String(rows().length + 1), role, task: task.slice(0, 180),
           status: 'queued', step: 'Waiting for a slot', tokens: 0 }
         update({ agents: [...rows(), agent] })
@@ -74,7 +75,7 @@ export function createDelegation({ get, update, signal, approve, openRouter, cle
           amend(id, { status: 'running', step: 'Starting' })
           const router = openRouter(job.agent, job.model, step)
           const { report, changes } = await runSubagent({ role, task: job.task, paths: job.paths,
-            workspace: assignedWorkspace(base, job.paths), label, router, signal, approve: agentApproval(approve, label),
+            workspace: assignedWorkspace(base, job.paths), interval: get().config.limits.rounds, label, router, signal, approve: agentApproval(approve, label),
             allowDelete: get().config.allowDelete, step, clean, runSandbox })
           signal.throwIfAborted()
           if (changes.length) staged.set(id, changes)

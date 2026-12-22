@@ -24,7 +24,7 @@ import { agentLabel } from '../agent/team/types'
 import type { OpenAgentRouter } from '../agent/team/delegation'
 import { priceFor, refreshRates, useRates } from '../usage/pricing'
 import { addEstimate } from '../usage/ledger'
-import { emptyUsage, enforceLimits, LimitReached, type BeforeSend } from '../agent/budget'
+import { emptyUsage, enforceLimits, LimitReached, RunPause, type BeforeSend } from '../agent/budget'
 import { newRun, saveAutopilot, updateRun, useAutopilot, type AutoRun, type RunStatus } from '../store/autopilot'
 import { RunPanel, RunSettings } from './Autopilot'
 import type { Approval, Approve, ChatOptions } from '../agent/types'
@@ -179,9 +179,12 @@ export function App() {
   async function agent(prompt = draft, resume?: AutoRun, revision?: ChatRevision, documentRevision?: Artifact, continueFrom?: string) {
     const workspace = useWorkspace.getState()
     const last = workspace.chat.at(-1)
-    const continuation = continueFrom && last?.id === continueFrom ? continuationOptions(last, options) : undefined
+    const previous = continueFrom && last?.id === continueFrom ? last : undefined
+    const codeResume = previous?.pausedCode
+    const continuation = previous && continuationOptions(previous, options)
     if (continueFrom && !continuation) return
-    if (continuation) prompt = CONTINUE_PROMPT
+    if (codeResume) prompt = workspace.chat.find(item => item.id === codeResume.goalId && item.role === 'user')?.text ?? ''
+    else if (continuation) prompt = CONTINUE_PROMPT
     if (revision?.kind === 'regenerate') prompt = revisionPrompt(workspace.chat, revision)?.message.text ?? ''
     const activeOptions = continuation ?? (documentRevision ? { ...options, mode: 'Ask' as const } : options)
     const text = (resume || activeOptions.mode === 'Autopilot' ? redact(prompt, keys) : redactKnownCredentials(prompt, keys)).trim()
@@ -205,8 +208,8 @@ export function App() {
       else setPicker('enabled')
       return
     }
-    const streamId = resume?.id ?? uid()
-    const newGoalId = resume?.goalId ?? uid()
+    const streamId = resume?.id ?? (codeResume ? previous!.id : uid())
+    const newGoalId = resume?.goalId ?? codeResume?.goalId ?? uid()
     const revised = revision && reviseChat(workspace, revision, text, newGoalId, streamId)
     const goalId = revised?.chat.at(-2)?.id ?? newGoalId
     if (revision && !revised) { notify('This message is no longer available.'); return }
@@ -215,9 +218,13 @@ export function App() {
     setContinuingFrom(continueFrom)
     setJob(compact ? 'compact' : isAuto ? 'autopilot' : 'agent')
     const live = () => useAutopilot.getState().run!
-    const limits = resume?.config.limits ?? config.limits
+    const settings = resume?.config ?? config
+    const limits = settings.limits
+    const coding = !compact && (isAuto || activeOptions.mode === 'Code')
+    const autoContinue = coding && settings.autoContinue !== false
+    const spendLimit = coding ? settings.spendLimit : undefined
     let started = Date.now()
-    let ordinaryUsage = emptyUsage
+    let ordinaryUsage = codeResume?.usage ?? emptyUsage
     let ticker: ReturnType<typeof setInterval> | undefined
     let idle: ReturnType<typeof inactivityTimer> | undefined
     let activity: ReturnType<typeof trackActivity> | undefined
@@ -238,6 +245,9 @@ export function App() {
         useWorkspace.setState(revised)
         useRuntime.setState({ log: [], terminal: [], lastResult: null })
         setEditing(null)
+      } else if (codeResume) {
+        useWorkspace.setState(state => ({ chat: state.chat.map(item => item.id === streamId
+          ? { ...item, text: '', pausedCode: undefined } : item) }))
       } else if (!resume && !compact) {
         if (documentRevision) setArtifactEdit(null)
         else if (!continuation) setDraft('')
@@ -261,7 +271,7 @@ export function App() {
       // A spending cap needs rates before dispatch. Other tasks can display
       // the estimate as soon as a slow catalog finishes loading.
       if (!priceFor({ ...destination, model: target.model })) {
-        if (isAuto && (resume?.config ?? config).spendLimit !== undefined) await refreshRates()
+        if (spendLimit !== undefined) await refreshRates()
         else await Promise.race([refreshRates(), new Promise(resolve => setTimeout(resolve, 1500))])
       }
       controller.signal.throwIfAborted()
@@ -271,10 +281,10 @@ export function App() {
         catch (error) { controller.abort(error) }
       }
       const startIdle = () => inactivityTimer(limits.seconds * 1000, () => controller.abort(
-        new LimitReached('No model activity for ' + limits.seconds + ' seconds. The task stopped.')))
+        coding ? new RunPause('No activity for ' + limits.seconds + ' seconds. Check the connection before resuming.')
+          : new LimitReached('No model activity for ' + limits.seconds + ' seconds. The task stopped.')))
       idle = startIdle()
       const taskApproval: Approve = async (request, signal) => {
-        if (request.kind !== 'ssh') return approve(request, signal)
         idle?.stop()
         try { return await approve(request, signal) }
         finally { if (!controller.signal.aborted) idle = startIdle() }
@@ -284,7 +294,7 @@ export function App() {
         if (isAuto) updateRun(streamId, { usage, elapsedMs: elapsed() })
         else ordinaryUsage = usage
       }, {
-        spendLimit: isAuto ? (resume?.config ?? config).spendLimit : undefined,
+        autoContinue, spendLimit,
         onExceeded: error => controller.abort(error),
         record: (profile, estimate, previous, agent) => {
           if (agent && isAuto) {
@@ -303,8 +313,12 @@ export function App() {
         controller.signal.throwIfAborted()
         idle?.touch()
         if (!agent) activity?.add('Waiting for the model')
-        const effort = resume ? resume.effort : options.effort
-        return budget(profile, { ...payload, effort }, agent)
+        const effort = resume ? resume.effort : activeOptions.effort
+        try { return budget(profile, { ...payload, effort }, agent) }
+        catch (error) {
+          if (agent && error instanceof RunPause) controller.abort(error)
+          throw error
+        }
       }
       const queuedApproval = serialApprovals(taskApproval)
       if (compact) {
@@ -365,7 +379,9 @@ export function App() {
         saveAutopilot({ run: current })
         await summarize(current, outcome.status, outcome.reason, diff)
       } else {
-        await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents, !!continuation, keys, undefined, activity?.updates)
+        await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents,
+          !!continuation && !codeResume, keys, undefined, activity?.updates,
+          coding ? { interval: limits.rounds, usage: () => ordinaryUsage, goalId, resume: codeResume } : undefined)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
@@ -373,7 +389,7 @@ export function App() {
       log(reason, 'warn')
       if (compact) notify(reason)
       else if (isAuto && live()?.id === streamId) {
-        const status: RunStatus = cause instanceof PauseRun ? 'paused' : cause instanceof StopRun ? 'stopped' : cause instanceof LimitReached ? 'limited' : 'failed'
+        const status: RunStatus = cause instanceof PauseRun || cause instanceof RunPause ? 'paused' : cause instanceof StopRun ? 'stopped' : cause instanceof LimitReached ? 'limited' : 'failed'
         const current = { ...live(), status, reason, elapsedMs: elapsed() }
         const diff = finishCheckpoint?.(status === 'failed' ? 'failed' : 'stopped')
         if (status === 'paused' && baseline) {
@@ -471,7 +487,9 @@ export function App() {
                     {!streaming && item.outputLimit && <p>The model reached its output limit. Any completed file changes are saved.</p>}
                     {!streaming && <div className="chat-message-tools">
                       {showContinue && <button type="button" className="cp-action" disabled={messageActionsDisabled}
-                        onClick={() => void agent('', undefined, undefined, undefined, item.id)}><ArrowRight size={14} />Continue</button>}
+                        onClick={() => void agent('', undefined, undefined, undefined, item.id)}><ArrowRight size={14} />{item.pausedCode ? 'Resume' : 'Continue'}</button>}
+                      {showContinue && item.pausedCode && <button type="button" className="cp-action" disabled={messageActionsDisabled}
+                        onClick={() => setRunSettings(true)}>Run limits</button>}
                       {item.role === 'user'
                         ? <button type="button" className="cp-action" title="Edit and resend in this chat" disabled={messageActionsDisabled}
                             onClick={() => setEditing({ id: item.id, text: item.text })}><Pencil size={13} />Edit</button>
@@ -537,8 +555,15 @@ export function App() {
         selector={<button type="button" className="home-model" title="Choose model" ref={modelTrigger} disabled={!!job} aria-expanded={picker === 'enabled'} aria-haspopup="dialog" onClick={showModels}>
           <span>{modelTitle(allModels(connection.prefs).find(model => model.id === connection.model) ?? { id: connection.model }) || 'Choose model'}</span><ChevronDown size={16} />
         </button>} />
-      {runSettings && <RunSettings config={config} autopilot={options.mode === 'Autopilot'} close={() => setRunSettings(false)}
-        save={next => { if (!saveAutopilot({ config: next })) notify('Settings are available in this tab only.') }} />}
+      {runSettings && <RunSettings config={run?.status === 'paused' ? run.config : config}
+        autopilot={run?.status !== 'paused' && options.mode === 'Autopilot'} close={() => setRunSettings(false)}
+        save={next => {
+          const current = useAutopilot.getState().run
+          const saved = current?.status === 'paused' ? saveAutopilot({ run: { ...current, config: {
+            ...current.config, limits: next.limits, autoContinue: next.autoContinue, spendLimit: next.spendLimit,
+          } } }) : saveAutopilot({ config: next })
+          if (!saved) notify('Settings are available in this tab only.')
+        }} />}
       {notice && <div className="toast" role="status">{notice}</div>}
       {picker === 'enabled' && <QuickModels trigger={modelTrigger} manager={manager}
         close={() => setPicker(null)} manage={manage} configure={showSettings} />}

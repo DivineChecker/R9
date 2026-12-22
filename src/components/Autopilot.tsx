@@ -15,13 +15,20 @@ export function RunSettings({ config, save, close, autopilot }: {
       <div className="autopilot-limits">
         {(Object.keys(limitFields) as (keyof Limits)[]).map(key => {
           const { title, min, max } = limitFields[key]
-          return <label className="form-label" key={key}>{title}
+          return <label className="form-label" key={key}>{key === 'rounds' && draft.autoContinue !== false ? 'Rounds per checkpoint' : title}
             <input required type="number" step={1} min={min} max={max} value={Number.isNaN(draft.limits[key]) ? '' : draft.limits[key]}
               onChange={event => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} />
           </label>
         })}
       </div>
-      <p className="modal-copy">Each request supports up to 1,000,000 context tokens and 128,000 output tokens, subject to model limits. Total tokens covers the whole task, including retries. Only inactivity triggers the timeout. Incoming model output, thinking and tool calls reset it.</p>
+      <label className="check-label"><input type="checkbox" checked={draft.autoContinue !== false}
+        onChange={event => setDraft({ ...draft, autoContinue: event.target.checked })} />Continue automatically after each checkpoint</label>
+      <p className="modal-copy">Code and Autopilot condense older steps as needed and keep working across checkpoints. Turn this off to pause at the round limit. Ask and Plan always use the round limit.</p>
+      <label className="form-label">Estimated spending limit (USD)
+        <input type="number" min={0} max={1_000_000} step="any" placeholder="No limit" value={draft.spendLimit ?? ''}
+          onChange={event => setDraft({ ...draft, spendLimit: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
+      </label>
+      <p className="modal-copy">Code and Autopilot count tokens and estimated costs across retries and resumes. With a spending limit, they pause before requests that would exceed it or lack a price. Actual billing may differ. Activity resets the idle timer.</p>
       {autopilot && <>
         <label className="form-label">Concurrent subagents
           <select value={agentLimit(draft.maxAgents)} onChange={event => setDraft({ ...draft, maxAgents: Number(event.target.value) })}>
@@ -29,11 +36,6 @@ export function RunSettings({ config, save, close, autopilot }: {
             {[1, 2, 3].map(count => <option key={count} value={count}>{count}</option>)}
           </select>
         </label>
-        <label className="form-label">Estimated spending limit (USD)
-          <input type="number" min={0} max={1_000_000} step="any" placeholder="No limit" value={draft.spendLimit ?? ''}
-            onChange={event => setDraft({ ...draft, spendLimit: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
-        </label>
-        <p className="modal-copy">Autopilot stops before sending requests that exceed the estimate or have no model price. Billing can differ from the estimate.</p>
         <label className="check-label"><input type="checkbox" checked={draft.allowDelete}
           onChange={event => setDraft({ ...draft, allowDelete: event.target.checked })} />Allow workspace file deletion during Autopilot</label>
         <p className="modal-copy">Each new model connection asks for sharing consent. Unsaved editor conflicts still need review.</p>
@@ -54,7 +56,7 @@ const teamStatus: Record<AgentStatus['status'], string> = {
 export function RunPanel({ run, busy, pause, stop, resume, settings, storageLost, stage }: {
   run: AutoRun | null; busy: boolean; pause: () => void; stop: () => void; resume: () => void; settings: () => void; storageLost: boolean; stage: string
 }) {
-  const configAllowed = !busy && run?.status !== 'paused'
+  const configAllowed = !busy
   const canPause = busy && run?.status === 'running'
   const canResume = !busy && run?.status === 'paused'
   const status = run && ({ running: 'Running', paused: 'Paused', verified: 'Verified', unverified: 'Unverified',
@@ -73,7 +75,7 @@ export function RunPanel({ run, busy, pause, stop, resume, settings, storageLost
     {storageLost && <p className="cp-warning">Browser storage could not save this progress.</p>}
     {run && <>
       <p className="autopilot-budget">
-        {run.usage.rounds}/{run.config.limits.rounds} rounds · {run.usage.tokens.toLocaleString()}/{run.config.limits.tokens.toLocaleString()} tokens estimated · {Math.floor(run.elapsedMs / 1000)}s elapsed · {run.config.limits.seconds}s idle limit
+        {run.usage.rounds}{run.config.autoContinue === false && '/' + run.config.limits.rounds} rounds · {run.usage.tokens.toLocaleString()}/{run.config.limits.tokens.toLocaleString()} tokens estimated · {Math.floor(run.elapsedMs / 1000)}s elapsed · {run.config.limits.seconds}s idle limit
       </p>
       {(run.usage.cost !== undefined || run.config.spendLimit !== undefined) && <p className="autopilot-budget">
         Estimated spend · {run.usage.cost === undefined ? '$0.00' : run.usage.unpriced === run.usage.rounds ? 'Cost unavailable' : usd(run.usage.cost)}

@@ -6,8 +6,8 @@ import { FIRST_PROJECT } from './projectTypes'
 import { accountKey, getSaved, setSaved } from './storage'
 
 const key = 'rev9-studio-autopilot-v1'
-export type RunConfig = { limits: Limits; spendLimit?: number; maxAgents?: number; allowDelete: boolean; allowWikipedia: boolean }
-export const defaultConfig: RunConfig = { limits: defaultLimits, allowDelete: false, allowWikipedia: false }
+export type RunConfig = { limits: Limits; autoContinue?: boolean; spendLimit?: number; maxAgents?: number; allowDelete: boolean; allowWikipedia: boolean }
+export const defaultConfig: RunConfig = { limits: defaultLimits, autoContinue: true, allowDelete: false, allowWikipedia: false }
 export const stepStates = ['pending', 'running', 'done', 'blocked'] as const
 export type Step = { title: string; status: typeof stepStates[number] }
 export type Check = { name: string; ok: boolean; detail: string; version: string }
