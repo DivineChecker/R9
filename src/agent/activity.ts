@@ -25,7 +25,7 @@ type Activity = { steps: Step[]; updates: Entry[]; draft: string; started: numbe
 export const useActivity = create<Record<string, Activity>>(() => ({}))
 
 const completed: Record<string, string> = {
-  runFreestyle: 'Ran a Freestyle command', requestSSH: 'Requested SSH connection', runSSH: 'Ran SSH command', browserTab: 'Used shared tab',
+  runBuild: 'Ran a build job', runFreestyle: 'Ran a Freestyle command', requestSSH: 'Requested SSH connection', runSSH: 'Ran SSH command', browserTab: 'Used shared tab',
   listSkills: 'Listed skills', useSkill: 'Read a skill', createSkill: 'Saved a skill', setPlan: 'Updated the plan',
   listFiles: 'Listed files', readFile: 'Read', editFile: 'Edited', writeFile: 'Wrote', createFile: 'Created',
   deleteFile: 'Deleted', runCode: 'Ran code', runCheck: 'Ran check', readPreviewConsole: 'Read preview console',
@@ -36,7 +36,7 @@ const completed: Record<string, string> = {
 
 export type Updates = ReturnType<typeof trackActivity>['updates']
 const actions: Record<string, string> = {
-  runFreestyle: 'Running in Freestyle', requestSSH: 'Waiting for SSH sign-in', runSSH: 'Working on the SSH server', browserTab: 'Using the shared tab',
+  runBuild: 'Running a build job', runFreestyle: 'Running in Freestyle', requestSSH: 'Waiting for SSH sign-in', runSSH: 'Working on the SSH server', browserTab: 'Using the shared tab',
   listSkills: 'Checking available skills', useSkill: 'Reading a skill', createSkill: 'Preparing a skill',
   setPlan: 'Updating the plan', listFiles: 'Checking workspace files', readFile: 'Reading a file',
   editFile: 'Editing a file', writeFile: 'Writing a file', createFile: 'Creating a file', deleteFile: 'Requesting deletion',
@@ -90,6 +90,7 @@ export function trackActivity(id: string, keys: string[], touch: () => void, ela
   add(elapsed ? 'Resuming task' : 'Preparing task')
   const unsubscribe = useRuntime.subscribe((current, previous) => {
     if (current.taskId !== id) return
+    if (current.stage !== previous.stage && current.stage.startsWith('Running build · ')) touch()
     if (current.stage !== previous.stage && ['Verifying changes', 'Summarizing session context',
       'Continuing after output limit', 'Saving starting checkpoint', 'Autopilot is planning', 'Planning'].includes(current.stage))
       add(current.stage)
@@ -172,11 +173,6 @@ export function trackActivity(id: string, keys: string[], touch: () => void, ela
     },
     result(call: ToolBlock, result: ToolResult) {
       if (!Object.hasOwn(completed, call.name)) return
-      if (!result.is_error && call.name === 'setPlan' && Array.isArray(call.input.steps) &&
-          !entries.some(entry => 'text' in entry)) {
-        const steps = call.input.steps.slice(0, 8).filter(item => typeof item?.action === 'string' && typeof item.target === 'string')
-        note(steps.map((item, i) => (i + 1) + '. ' + item.action.slice(0, 130) + ' ' + item.target.slice(0, 130)).join('\n'))
-      }
       const target = call.name === 'runCheck' ? call.input.name : call.input.path
       const suffix = typeof target === 'string' ? ' ' + redact(target, keys).slice(0, 140) : ''
       push({ action: (result.is_error ? call.name + ' failed' : completed[call.name]) + suffix, failed: !!result.is_error })

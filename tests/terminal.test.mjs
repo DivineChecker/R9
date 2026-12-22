@@ -215,6 +215,10 @@ test('simultaneous users have isolated sockets, uploads, sessions, SSH and cloud
   const a = socket(owner)
   await once(a, 'open')
   const guest = await session('friend@example.org')
+  for (const job of [{ kind: 'install' }, { kind: 'apk' }, { kind: 'build', install: true }]) {
+    assert.equal((await post(guest, '/jobs/start', { ...job, files: [{ path: 'package.json', data: 'e30=' }] })).status, 403)
+  }
+  assert.equal((await post(guest, '/jobs/download', { id: 'missing' })).status, 404)
   const id = guest['X-Rev9-Account']
   assert.notEqual(guest.Cookie, owner.Cookie)
   assert.deepEqual(await (await post(guest, '/ssh/list')).json(), { targets: [] })

@@ -46,7 +46,7 @@ Provider presets and the optional relay remain under `server/`. Keep `workerProg
 
 After edits in Code mode, Studio holds the final answer while it checks the saved files. Autopilot also runs these checks before accepting its named goal checks. The isolated preview loads the selected HTML page, the default entry and changed pages, with a limit of three distinct pages. Startup checks listen for errors through 1.2 seconds after load. They cannot confirm layout, animations or later interactions. Use **Preview → Terminal → Fix with agent** to draft a repair request for an error you encounter.
 
-Studio runs up to eight discovered JavaScript and Python test files in the offline sandbox. If there are more targets, the result is unverified. For standalone scripts in Code mode, a successful sandbox run on the latest saved files can supply execution evidence. Ask and Plan stay read-only.
+Studio credits explicitly tested files from successful dependency-backed Node, unittest and pytest jobs on the same saved revision. It runs up to eight remaining discovered JavaScript and Python test files in the offline sandbox. If there are more targets, the result is unverified. For standalone scripts in Code mode, a successful sandbox run on the latest saved files can supply execution evidence. Ask and Plan stay read-only.
 
 Failures go back to the model as diagnostic data within the execution retry and task budgets. Identical consecutive failures stop the repair loop. When checks cannot pass, Studio withholds the success reply and keeps the saved work available for review. Agents can use `editFile` for a unique literal replacement without rewriting a large file.
 
@@ -202,7 +202,19 @@ Enter the CostPerToken key at the hidden prompt or press Enter to keep the exist
 
 ### Background jobs
 
-On the private Weeny deployment, open **+ → Background jobs**. Select saved files and run an npm build, npm test, Node test discovery, Python unittest discovery or TypeScript check. The container runs offline for up to three minutes. It has Node, npm, Python, TypeScript and Vite. Additional project dependencies must be available in the image. The copy limit is 300 files and 2 MB. Code and Autopilot can request a build with separate approvals to run it and share output.
+On the private Weeny deployment, open **+ → Background jobs**. Select the project directory and saved files, including manifests and any lockfile. Each job copies up to 300 files, 750 KB per file and 2 MB total. The default job runs offline for up to three minutes with Node, npm, Python, TypeScript and Vite.
+
+The owner can select **Install dependencies before running** or approve a Code or Autopilot request for `runBuild` with `install: true`. The job has eight minutes to install and run the command. Edit the manifest to add packages. Each new job starts empty, so include the install option on every test or build that needs it. The browser sandbox stays offline. The agent requests separate approval to share logs.
+
+- npm uses `npm ci` with a lockfile or `npm install` without one. Install scripts are disabled. Use **Install dependencies** to check resolution and download the npm lockfile (up to 2 MB).
+- Python uses a fresh virtual environment and named PyPI wheels from `requirements.txt`. Include pytest there to run the pytest preset. Direct URLs, pip options and source builds are excluded.
+- Docker runs with networking disabled. A temporary Unix socket permits HTTPS connections to the approved package hosts. The broker closes these connections before ordinary test and build commands. Use a local Docker daemon on the same host as the terminal server.
+
+#### Android debug builds
+
+On an x86-64 Linux host with Docker and enough RAM for an 8 GB container plus the server, run `bash server/terminal/deploy-update.sh --android` to build the optional image with JDK 17, Gradle 8.14.3 and Android SDK 36. Run `node server/terminal/check-builds.mjs --android` to smoke-test the images on the host. Omit the flag on both commands for npm and Python only.
+
+Select **Build Android debug APK** on a compatible Gradle project with an `:app` module or an Expo app with package.json and app config. Expo prebuild uses a matching bare template if the native folder is missing. The job uses the installed Gradle version. Only approve trusted projects because Expo plugins and Gradle scripts can contact npm, Google Maven, Maven Central and Gradle plugin hosts during the build. Private repositories, missing SDK components or required install scripts can prevent compilation. Jobs have 20 minutes and must produce one signed debug APK up to 128 MiB. Download it from Background jobs. A debug build may require Metro. Verify app startup and backend connectivity separately.
 
 For a review or patch proposal, choose a built-in provider using the hosted relay and select up to 150 KB of text. This sends one billed request with up to 4,096 output tokens. Its usage appears with the job, separate from interactive task budgets. Read the proposal before applying edits. Interactive agent runs still need an open tab for approvals.
 

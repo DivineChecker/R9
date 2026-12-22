@@ -4,6 +4,9 @@ set +x
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 app=rev9-studio-terminal
+if [[ ${1:-} == --android ]]; then
+  docker info >/dev/null 2>&1 || { echo 'Android builds require local Docker.' >&2; exit 1; }
+fi
 read -rsp 'CostPerToken API key (Enter to keep the current setting): ' pricekey
 printf '\n'
 if [[ -n $pricekey ]]; then
@@ -17,6 +20,9 @@ unset pricekey
 build='npm ci --include=dev && npm run build'
 if docker info >/dev/null 2>&1; then
   build+=' && docker build -t rev9-workspace:2026-12 server/terminal'
+  if [[ ${1:-} == --android ]]; then
+    build+=' && docker build -t rev9-android:2026-12 -f server/terminal/Dockerfile.android server/terminal'
+  fi
 else
   echo 'Docker unavailable. Isolated build jobs and the Linux shell require Docker.' >&2
 fi

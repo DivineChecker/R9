@@ -1,0 +1,13 @@
+# Optional, built explicitly for Android jobs. Never used for the interactive shell.
+FROM ghcr.io/cirruslabs/android-sdk:36-ndk AS sdk
+FROM gradle:8.14.3-jdk17 AS gradle
+FROM rev9-workspace:2026-12
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip zip ninja-build cmake \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=sdk /opt/android-sdk-linux /opt/android-sdk-linux
+COPY --from=gradle /opt/gradle /opt/gradle
+ENV ANDROID_HOME=/opt/android-sdk-linux ANDROID_SDK_ROOT=/opt/android-sdk-linux \
+    GRADLE_USER_HOME=/workspace/.gradle PATH=/opt/gradle/bin:/opt/android-sdk-linux/platform-tools:${PATH}
+RUN java -version && gradle --version && test -x /opt/android-sdk-linux/build-tools/36.0.0/apksigner
+USER node

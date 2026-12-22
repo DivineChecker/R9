@@ -59,11 +59,6 @@ kbd { font: inherit; }
 .markdown pre { background: #101722; padding: 8px; border-radius: 4px; overflow: auto; }
 .markdown :not(pre) > code { color: #b2d1ff; background: #243957; border-radius: 3px; padding: 0 2px; }
 .markdown h1, .markdown h2, .markdown h3 { font-size: 13px; font-weight: 700; margin: 6px 0; }
-.plan { margin: 13px 14px 0; border: 1px solid #324765; padding: 9px; border-radius: 8px; background: #1b293e; font-size: 11px; }
-.plan > div { display: flex; align-items: center; gap: 6px; color: #b6d1fb; font-weight: 700; }
-.plan ol { padding-left: 20px; list-style: decimal; margin: 5px 0 0; }
-.plan li { padding: 3px 0; overflow-wrap: anywhere; }
-.plan li span { display: block; color: #9bb2d1; }
 .thinking { display: flex; align-items: center; gap: 4px; padding: 11px 15px; font-size: 11px; color: #b2c6e8; }
 .thinking span { margin-right: 5px; }
 .thinking i { display: block; width: 4px; height: 4px; border-radius: 50%; background: #7faeff; animation: pulse 1.2s infinite alternate; }
@@ -301,8 +296,7 @@ kbd { font: inherit; }
 .conversation .markdown :not(pre) > code { background: #393734; color: #ffd5c0; }
 .conversation .markdown :is(h1,h2,h3) { font-size: 17px; }
 .conversation .markdown a { color: #f4ad89; }
-.conversation .plan { background: #30302e; border-color: #494945; font-size: 14px; padding: 16px; margin: 8px 0; }
-.conversation .plan span, .conversation .plan > div, .conversation .thinking { color: #dfb29c; font-size: 14px; }
+.conversation .thinking { color: #dfb29c; font-size: 14px; }
 .conversation .thinking i { background: var(--orange); }
 .follow-up { flex: none; margin: 0 auto max(12px, env(safe-area-inset-bottom)); width: min(890px, calc(100% - 56px)); }
 .home-shell :is(.modal,.toast) { border-color: #484844; background: #2b2b29; color: #f2f0ec; padding: 22px; border-radius: 17px; }

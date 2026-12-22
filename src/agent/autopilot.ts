@@ -95,7 +95,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   let recovering = false
   const session = createToolSession(enabled, signal, openAgentRouter ? agentApproval(approve, 'Main agent') : approve, 0, {
     ...settings.config, onExecution: result => { execution = result }, runSandbox,
-  }, web, artifacts, keys)
+  }, web, artifacts, keys, verifier.recordBuildTests)
   const messages: ApiMessage[] = []
   const goalMessage: ApiMessage = { role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({
     goal, steps: settings.steps, checks: get().checks.map(({ version, ...check }) => check),
@@ -141,7 +141,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
       return response
     }
     execution = undefined
-    const cloudCheck = call.name === 'runBuild' || (call.name === 'runFreestyle' && call.input.check === true)
+    const cloudCheck = (call.name === 'runBuild' && call.input.kind !== 'install') || (call.name === 'runFreestyle' && call.input.check === true)
     const check = call.name === 'runCheck'
     let name = ''
     let version = ''
@@ -196,7 +196,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
     signal.throwIfAborted()
     if (finish || !verification(namedChecks(), version)) {
       if (finish !== undefined) return { status: 'unverified', reason: finish || 'No complete set of passing checks covers the current workspace.' }
-      return 'Continue with tools. Use runCheck for local files, runFreestyle with check=true and name for attached cloud checks, runSSH with check=true for the SSH target and browserTab inspect with expect for a shared site, or call finishGoal and explain why verification is unavailable.'
+      return 'Continue with tools. Use runBuild with install=true for dependencies and project tests, runCheck for local files, runFreestyle with check=true and name for attached cloud checks, runSSH with check=true for the SSH target and browserTab inspect with expect for a shared site, or call finishGoal and explain why verification is unavailable.'
     }
     const verdict = await verifier.verify()
     signal.throwIfAborted()

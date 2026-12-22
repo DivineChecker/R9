@@ -1,4 +1,4 @@
-import { jobQueue, presets } from './jobs.mjs'
+import { jobQueue, needsRegistry, presets } from './jobs.mjs'
 import { LoginError, makeTemporarySSH } from './temporary-ssh.mjs'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -166,14 +166,28 @@ export function attachTerminal(server, { origin, identify, runtimeFor, ssh, clou
         return reply(200, info(next))
       }
       if (!session) return fail(401, 'Reopen the terminal to start a session.')
+      if (path === '/jobs/download') {
+        const { id } = await readJson(req, 256)
+        if (!live(session)) return fail(401, 'Session expired.')
+        const file = jobs.artifact(user.id, id)
+        if (!file) return fail(404, 'Download expired or unavailable.')
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.bytes.length,
+          'Content-Disposition': 'attachment; filename="' + file.filename + '"', 'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff' })
+        res.end(file.bytes)
+        return true
+      }
       if (path === '/jobs' || path === '/jobs/start' || path === '/jobs/cancel') {
         const body = await readJson(req, path === '/jobs/start' ? 2_850_000 : 256)
         if (!live(session)) return fail(401, 'Session expired.')
         if (path === '/jobs') return reply(200, { jobs: jobs.list(user.id) })
         if (path === '/jobs/cancel') return reply(200, { canceled: jobs.cancel(user.id, body.id) })
         if (!consume(user.id, 'jobs', 6)) return fail(429, 'Too many jobs. Wait a minute.')
-        if (!validCopy(body.files) || (body.kind !== 'agent' && !Object.hasOwn(presets, body.kind)))
+        if (typeof body?.kind !== 'string' || (body.install !== undefined && typeof body.install !== 'boolean') ||
+            !validCopy(body.files) || (body.kind !== 'agent' && !Object.hasOwn(presets, body.kind)))
           return fail(400, 'Choose a supported job and valid saved files.')
+        if (needsRegistry(body) && !user.isOwner)
+          return fail(403, 'Package downloads and Android builds require the private deployment owner.')
         if (body.kind === 'agent' && (typeof body.model !== 'string' || body.model.length > 240 ||
             typeof body.provider !== 'string' || body.provider.length > 50 ||
             body.files.reduce((size, file) => size + file.data.length, 0) > 200000))

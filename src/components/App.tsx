@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pencil, RotateCw, Sparkles } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Pencil, RotateCw, Sparkles } from 'lucide-react'
 import { Fragment, type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Thinking } from './Thinking'
 import { trackActivity, useActivity } from '../agent/activity'
@@ -117,7 +117,7 @@ export function App() {
   }, [])
   useEffect(() => {
     if (prefs.current.chat && chatScroll.current) chatScroll.current.scrollTop = chatScroll.current.scrollHeight
-  }, [chat, runtime.plan, runtime.stage, checkpoints, liveActivity])
+  }, [chat, runtime.stage, checkpoints, liveActivity])
   useEffect(() => {
     useActivity.setState({}, true)
     prefs.current.chat = true
@@ -507,7 +507,6 @@ export function App() {
                 <button type="button" className="icon-button" aria-label="Next chat version"
                   disabled={messageActionsDisabled || versions.index === versions.others.length} onClick={() => switchVersion(versions.index + 1)}><ChevronRight size={16} /></button>
               </nav>}
-              {runtime.plan.length > 0 && (job || !canContinue) && <div className="plan"><div><ListChecks size={16} />Current plan</div><ol>{runtime.plan.map((step, index) => <li key={index}>{step.action}{step.target && <span>{step.target}</span>}</li>)}</ol></div>}
               {runtime.stage && <div className="sr-only" role="status">{runtime.stage}</div>}
             </div>
   )

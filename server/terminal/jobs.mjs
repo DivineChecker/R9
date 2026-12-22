@@ -1,9 +1,13 @@
+import { registryProxy } from './registry.mjs'
 import { randomUUID } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { image } from './runtime.mjs'
 import { providers, authHeaders } from '../providers.mjs'
 
 export const presets = Object.freeze({
+  install: [],
+  apk: [],
+  pytest: ['python3', '-m', 'pytest', '-q'],
   build: ['npm', 'run', 'build'],
   test: ['npm', 'test'],
   node: ['node', '--test'],
@@ -11,18 +15,48 @@ export const presets = Object.freeze({
   typescript: ['tsc', '--noEmit'],
 })
 const env = { PATH: '/usr/local/bin:/usr/bin:/bin' }
-export function jobArgs(name, kind) {
+export function needsRegistry(body) {
+  return body.kind === 'install' || body.kind === 'apk' || body.install === true
+}
+export const androidImage = 'rev9-android:2026-12'
+const seconds = (kind, installs) => kind === 'apk' ? 1200 : installs ? 480 : 180
+const maxAPK = 128 * 1024 * 1024
+
+// Use explicit filenames for dependency-backed test runs. Only these files
+// can be credited to this job during the agent's automatic verification.
+export function buildTargets(kind, files) {
+  if (!['pytest', 'node', 'python'].includes(kind)) return []
+  return files.map(file => file.path).filter(path => {
+    if (!/^[a-zA-Z0-9_./@ -]+$/.test(path)) return false
+    const name = path.split('/').at(-1)
+    return kind === 'node' ? /^(?:test(?:[._-].*)?|.*[._-](?:test|spec))\.[cm]?js$/i.test(name) :
+      /^(?:test.*|.*_test)\.py$/i.test(name)
+  })
+}
+
+export function jobArgs(name, kind, socket, targets = []) {
   if (!Object.hasOwn(presets, kind)) throw Error('Unknown build')
-  // No host paths, persistent volume, Docker socket, credentials or network.
+  if (socket && !/^\/tmp\/rev9-registry-[a-zA-Z0-9]{6}\/proxy\.sock$/.test(socket)) throw Error('Invalid registry socket')
+  if (!socket && needsRegistry({ kind })) throw Error('This job requires registry access')
+  const android = kind === 'apk'
+  const command = targets.length && kind === 'python' ? ['python3', '-m', 'unittest', '-v'] : presets[kind]
+  const ram = android ? '8g' : socket ? '2560m' : '1536m'
+  const launch = [
+    ...(socket ? ['socat TCP4-LISTEN:8181,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/run/rev9-registry.sock &'] : []),
+    'python3 -I /opt/rev9/copy-workspace.py rev9-import-building-0000',
+    'cd /workspace/rev9-import-building-0000',
+    'exec python3 -I /opt/rev9/build.py "$@"',
+  ].join('\n')
   return ['run', '--rm', '--pull=never', '--log-driver=none', '--init', '--name', name,
     '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-    '--user', '1000:1000', '--read-only', '--memory', '1536m', '--memory-swap', '1536m',
-    '--pids-limit', '192', '--cpus', '1.5', '--ulimit', 'nofile=1024:1024', '--ulimit', 'core=0:0',
-    '--tmpfs', '/workspace:rw,nosuid,nodev,uid=1000,gid=1000,size=512m',
-    '--tmpfs', '/tmp:rw,nosuid,nodev,size=128m', '--env', 'HOME=/tmp', '--env', 'CI=true',
-    '--env', 'npm_config_offline=true', '-i', image, 'timeout', '-k', '5s', '180s',
-    '/bin/sh', '-ec', 'python3 -I /opt/rev9/copy-workspace.py rev9-import-building-0000 && cd /workspace/rev9-import-building-0000 && exec "$@"',
-    'rev9-build', ...presets[kind]]
+    '--user', '1000:1000', '--read-only', '--memory', ram, '--memory-swap', ram,
+    '--pids-limit', android ? '512' : '192', '--cpus', android ? '3' : '1.5', '--ulimit', 'nofile=4096:4096', '--ulimit', 'core=0:0',
+    '--tmpfs', '/workspace:rw,exec,nosuid,nodev,uid=1000,gid=1000,size=' + (android ? '5g' : socket ? '1536m' : '512m'),
+    '--tmpfs', '/tmp:rw,exec,nosuid,nodev,mode=1777,size=' + (socket ? '768m' : '128m'),
+    '--env', 'HOME=/tmp', '--env', 'CI=true',
+    ...(socket ? ['--mount', 'type=bind,source=' + socket + ',target=/run/rev9-registry.sock,readonly'] : ['--env', 'npm_config_offline=true']),
+    '-i', android ? androidImage : image, 'timeout', '-k', '5s', seconds(kind, !!socket) + 's',
+    '/bin/sh', '-ec', launch, 'rev9-build', kind, '.', socket ? 'yes' : 'no', ...command, ...targets.map(path => './' + path)]
 }
 
 export function buildResult(kind, code, output) {
@@ -32,10 +66,19 @@ export function buildResult(kind, code, output) {
   return { ok: code === 0, output: output || 'Exit code ' + code }
 }
 
-export function buildJob(body, signal) {
+export async function buildJob(body, signal) {
   const name = 'rev9-job-' + randomUUID()
-  const args = jobArgs(name, body.kind)
   signal.throwIfAborted()
+  const proxy = needsRegistry(body) ? await registryProxy(body.kind, signal) : undefined
+  try {
+    signal.throwIfAborted()
+    return await runContainer(name, body, signal, proxy?.path)
+  } finally { await proxy?.close() }
+}
+
+function runContainer(name, body, signal, socket) {
+  const targets = socket ? buildTargets(body.kind, body.files) : []
+  const args = jobArgs(name, body.kind, socket, targets)
   return new Promise((resolve, reject) => {
     const child = spawn('docker', args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
     const cancel = () => {
@@ -44,15 +87,35 @@ export function buildJob(body, signal) {
     }
     signal.addEventListener('abort', cancel, { once: true })
     let output = ''
+    const chunks = []
+    let size = 0
+    const apk = body.kind === 'apk'
+    const limit = apk ? maxAPK : body.kind === 'install' ? 2_000_000 : 0
     function record(chunk) { output = (output + chunk).slice(-48000) }
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding('utf8')
-      stream.on('data', record)
-    }
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', record)
+    if (!limit) {
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', record)
+    } else child.stdout.on('data', chunk => {
+      if (size > limit) return
+      size += chunk.length
+      if (size > limit) return cancel()
+      chunks.push(chunk)
+    })
     child.once('error', () => reject(Error('Docker unavailable')))
     child.once('close', code => {
       signal.removeEventListener('abort', cancel)
-      resolve(buildResult(body.kind, code, output))
+      if (size > limit) return resolve({ ok: false, output: 'Build output exceeded the download limit.' })
+      if (apk && code === 125) output += '\nCheck Docker and build the Android image with deploy-update.sh --android.'
+      const result = buildResult(body.kind, code, output)
+      if (result.ok && targets.length) result.tested = targets
+      if (result.ok && apk && !size) return resolve({ ok: false, output: 'The build produced no APK.' })
+      if (result.ok && size && !signal.aborted) {
+        result.bytes = Buffer.concat(chunks, size)
+        result.filename = apk ? 'app-debug.apk' : 'package-lock.json'
+      }
+      resolve(result)
     })
     child.stdin.on('error', () => {})
     child.stdin.end(JSON.stringify(body.files))
@@ -98,6 +161,11 @@ export function jobQueue(run = (body, signal) => body.kind === 'agent' ? backgro
       sweep()
       return [...jobs.values()].filter(row => row.account === account).map(row => row.view).reverse()
     },
+    artifact(account, id) {
+      sweep()
+      const row = jobs.get(id)
+      if (row?.account === account && row.bytes) return { filename: row.view.filename, bytes: row.bytes }
+    },
     cancel(account, id) {
       const row = jobs.get(id)
       if (!row || row.account !== account) return false
@@ -115,11 +183,21 @@ export function jobQueue(run = (body, signal) => body.kind === 'agent' ? backgro
       const row = { account, controller, view: { id, kind: body.kind, started: now(), status: 'running',
         ...(body.kind === 'agent' && { provider: body.provider, model: body.model }) } }
       jobs.set(id, row)
-      const timeout = setTimeout(() => controller.abort(), 210000)
+      const timeout = setTimeout(() => controller.abort(), (seconds(body.kind, needsRegistry(body)) + 30) * 1000)
       const done = result => {
         clearTimeout(timeout)
         row.finished = now()
-        row.view = { ...row.view, ...result, status: controller.signal.aborted ? 'canceled' : result.ok ? 'passed' : 'failed' }
+        const { bytes, ...summary } = result
+        if (bytes && result.ok && !controller.signal.aborted) {
+          const used = [...jobs.values()].reduce((sum, item) => sum + (item.bytes?.length ?? 0), 0)
+          if (used + bytes.length > 2 * maxAPK) {
+            row.view = { ...row.view, status: 'failed', output: 'Download storage is full. Clear old jobs before retrying.' }
+            return
+          }
+          row.bytes = bytes
+          summary.size = bytes.length
+        } else delete summary.filename
+        row.view = { ...row.view, ...summary, status: controller.signal.aborted ? 'canceled' : result.ok ? 'passed' : 'failed' }
       }
       Promise.resolve().then(() => run(body, controller.signal)).then(done, () =>
         done({ ok: false, output: controller.signal.aborted ? 'Job canceled or timed out.' : body.kind === 'agent' ?
