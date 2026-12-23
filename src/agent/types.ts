@@ -4,7 +4,11 @@ export type TextBlock = { type: 'text'; text: string }
 export type ToolResult = { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean }
 export type Replay = { source: string; message: Record<string, unknown> }
 export type ApiMessage = { replay?: Replay; role: 'user' | 'assistant'; content: string | (ToolBlock | TextBlock | ToolResult)[] }
-export type Approval = { kind?: 'provider' | 'ssh'; title: string; description: string; detail: string; confirm: string; danger?: boolean; diff?: FileChange; decline?: string }
+export type BuildPolicy = 'ask' | 'status' | 'logs'
+export type Approval = {
+  onBuildApproval?: (retry: boolean, shareLogs: boolean) => void
+  kind?: 'provider' | 'ssh'; title: string; description: string; detail: string; confirm: string; danger?: boolean; diff?: FileChange; decline?: string
+}
 export type Approve = (approval: Approval, signal?: AbortSignal) => Promise<boolean>
 export type AgentMode = 'Code' | 'Ask' | 'Plan' | 'Autopilot'
 export type Detail = 'Quick' | 'Standard' | 'Deep'

@@ -16,7 +16,7 @@ import { binary } from '../workspace/content'
 import { putFile, removePath } from '../workspace/files'
 import { usePreviewOutput } from '../store/preview'
 import { cleanPath } from '../workspace/paths'
-import type { AgentMode, Approval, Approve, ToolBlock, ToolResult } from './types'
+import type { AgentMode, Approval, Approve, BuildPolicy, ToolBlock, ToolResult } from './types'
 import type { WebSession } from './web'
 import { artifactTools } from '../artifacts/tools'
 import type { ArtifactSession } from '../artifacts/session'
@@ -100,6 +100,7 @@ export function toolsForMode(mode: AgentMode) {
 // Each task has its own retry counter, shared across its tool calls.
 export function createToolSession(enabledTools: typeof tools, signal: AbortSignal, approve: Approve, retries: number, auto?: {
   allowDelete: boolean
+  buildPolicy?: BuildPolicy
   onExecution: (execution: RunResult) => void
   runSandbox?: typeof execute
 }, web?: WebSession, artifacts?: ArtifactSession, keys: string[] = [],
@@ -108,6 +109,8 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
   let failures = 0
   let finalOnly = false
   const protectedPaths = new Set<string>()
+  // Only the UI grants retries. Never take a permission from model arguments.
+  const buildPermissions = new Map<string, BuildPolicy | 'denied'>()
   const toolCall = async (block: ToolBlock): Promise<ToolResult> => {
     signal.throwIfAborted()
     const input = block.input ?? {}
@@ -164,27 +167,53 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
           if (paths.some(path => !own(files, path))) throw Error('Selected file missing.')
           const install = requiresInstall(kind) || input.install === true
           if (install && account !== 'owner') throw Error('Package downloads require the private deployment owner.')
-          const directory = typeof input.directory === 'string' ? input.directory : ''
+          const directory = typeof input.directory === 'string' && input.directory && input.directory !== '.'
+            ? cleanPath(input.directory.replace(/\/$/, '')) : ''
           const selected = Object.fromEntries(paths.map(path => [path, files[path]]))
           const copy = buildCopy(kind, selected, keys, directory, install)
-          const manifests = install ? paths.filter(path => /(^|\/)(package\.json|requirements\.txt)$/.test(path))
-            .map(path => path + '\n' + redact(files[path], keys).slice(0, 4000)).join('\n') : ''
-          await confirm({ title: install ? 'Allow package downloads for this job?' : 'Run an isolated build?',
-            description: 'Upload selected saved files to the server. ' + buildDescription(kind, install),
-            detail: [builds[kind] + ' in ' + (directory || '.'), paths.join('\n'), manifests].filter(Boolean).join('\n\n'),
-            confirm: install ? 'Approve downloads and run' : 'Start build' })
+          const scope = JSON.stringify([kind, directory, install, Object.keys(selected).sort()])
+          const policy = buildPermissions.get(scope) ?? auto?.buildPolicy
+          if (policy === 'denied') throw Error('This build was denied. Do not retry it.')
+          let shareLogs = policy === 'logs'
+          let retry = false
+          if (policy !== 'status' && policy !== 'logs') {
+            const manifests = install ? paths.filter(path => /(^|\/)(package\.json|requirements\.txt)$/.test(path))
+              .map(path => path + '\n' + redact(files[path], keys).slice(0, 4000)).join('\n') : ''
+            try {
+              await confirm({ title: install ? 'Allow package downloads for this job?' : 'Run an isolated build?',
+                description: 'Upload selected saved files to the server. ' + buildDescription(kind, install),
+                detail: [builds[kind] + ' in ' + (directory || '.'), paths.join('\n'), manifests].filter(Boolean).join('\n\n'),
+                confirm: install ? 'Approve downloads and run' : 'Start build',
+                onBuildApproval: auto ? (again, logs) => { retry = again; shareLogs = logs } : undefined })
+            } catch (error) {
+              if (auto && !signal.aborted) buildPermissions.set(scope, 'denied')
+              throw error
+            }
+          }
+          signal.throwIfAborted()
           if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Review again.')
-          const job = await approvedBuild(kind, copy, signal, install)
-          const output = redact(job.output ?? '', keys).slice(-16000)
+          if (retry) buildPermissions.set(scope, shareLogs ? 'logs' : 'status')
+          const job = await approvedBuild(kind, copy, signal, install).catch(error => {
+            if (!signal.aborted) useRuntime.setState({ stage: 'Build status unavailable' })
+            throw error
+          })
           if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Run the check again.')
-          await confirm({ title: 'Share build output?', description: 'Only approve output safe to send to the model.', detail: output || job.status, confirm: 'Share output' })
+          const output = !auto || shareLogs ? redact(job.output ?? '', keys).slice(-16000) : undefined
+          if (!auto) {
+            await confirm({ title: 'Share build output?', description: 'Only approve output safe to send to the model.', detail: output || job.status, confirm: 'Share output' })
+            if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Run the check again.')
+          }
           if (job.status === 'passed' && job.tested?.length) {
-            const prefix = directory && directory !== '.' ? cleanPath(directory.replace(/\/$/, '')) + '/' : ''
+            const prefix = directory ? directory + '/' : ''
             recordBuildTests?.(files, job.tested.map(name => prefix + name).filter(path => paths.includes(path)))
           }
-          return result({ status: job.status, output, ...(job.filename && {
-            download: job.filename + ' available in + → Background jobs', bytes: job.size,
-          }) }, job.status !== 'passed')
+          return result({
+            status: job.status,
+            ...(output === undefined
+              ? { note: 'Build log private. See Background jobs. Do not repeat the job to retrieve its log.' }
+              : { output }),
+            ...(job.filename && { download: job.filename + ' available in + → Background jobs', bytes: job.size }),
+          }, job.status !== 'passed')
         }
         case 'runFreestyle':
         case 'requestSSH':

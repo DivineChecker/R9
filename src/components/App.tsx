@@ -25,7 +25,7 @@ import type { OpenAgentRouter } from '../agent/team/delegation'
 import { priceFor, refreshRates, useRates } from '../usage/pricing'
 import { addEstimate } from '../usage/ledger'
 import { emptyUsage, enforceLimits, LimitReached, RunPause, type BeforeSend } from '../agent/budget'
-import { newRun, saveAutopilot, updateRun, useAutopilot, type AutoRun, type RunStatus } from '../store/autopilot'
+import { buildPolicy, saveBuildPolicy, newRun, saveAutopilot, updateRun, useAutopilot, type AutoRun, type RunStatus } from '../store/autopilot'
 import { RunPanel, RunSettings } from './Autopilot'
 import type { Approval, Approve, ChatOptions } from '../agent/types'
 import { allModels } from '../providers/catalog'
@@ -45,7 +45,7 @@ import { Modal } from './common'
 import { ModelPicker, modelTitle, QuickModels } from './Models'
 import { ProviderSettings } from './ProviderSettings'
 
-type PromptState = Approval & { resolve: (answer: boolean) => void }
+type PromptState = Approval & { id: string; resolve: (answer: boolean) => void }
 
 export function App() {
   const [options, setOptions] = useState<ChatOptions>(() => getSaved(CHAT_OPTIONS_KEY, { mode: 'Code', detail: 'Standard' }))
@@ -148,13 +148,14 @@ export function App() {
   const approve: Approve = (request, signal) => new Promise(resolve => {
     if (signal?.aborted || pendingApproval.current) { resolve(false); return }
     const finish = (answer: boolean) => {
+      if (pendingApproval.current !== prompt) return
       signal?.removeEventListener('abort', abort)
       pendingApproval.current = null
       setApproval(null)
       resolve(answer)
     }
     const abort = () => finish(false)
-    const prompt = { ...request, resolve: finish }
+    const prompt = { ...request, id: uid(), resolve: finish }
     pendingApproval.current = prompt
     setApproval(prompt)
     signal?.addEventListener('abort', abort, { once: true })
@@ -366,7 +367,7 @@ export function App() {
       }
 
       if (isAuto) {
-        const outcome = await runAutopilot({ goal: text, router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
+        const outcome = await runAutopilot({ goal: text, buildPolicy: buildPolicy(projectId), router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
           update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents, updates: activity?.updates })
         clearInterval(ticker)
         idle.stop()
@@ -555,9 +556,12 @@ export function App() {
         selector={<button type="button" className="home-model" title="Choose model" ref={modelTrigger} disabled={!!job} aria-expanded={picker === 'enabled'} aria-haspopup="dialog" onClick={showModels}>
           <span>{modelTitle(allModels(connection.prefs).find(model => model.id === connection.model) ?? { id: connection.model }) || 'Choose model'}</span><ChevronDown size={16} />
         </button>} />
-      {runSettings && <RunSettings config={run?.status === 'paused' ? run.config : config}
+      {runSettings && <RunSettings key={projectId}
+        builds={account && (run?.status === 'paused' || options.mode === 'Autopilot') ? buildPolicy(projectId) : undefined}
+        config={run?.status === 'paused' ? run.config : config}
         autopilot={run?.status !== 'paused' && options.mode === 'Autopilot'} close={() => setRunSettings(false)}
-        save={next => {
+        save={(next, policy) => {
+          if (policy && !saveBuildPolicy(projectId, policy)) notify('Could not save build permissions. The previous setting still applies.')
           const current = useAutopilot.getState().run
           const saved = current?.status === 'paused' ? saveAutopilot({ run: { ...current, config: {
             ...current.config, limits: next.limits, autoContinue: next.autoContinue, spendLimit: next.spendLimit,
@@ -619,10 +623,30 @@ export function App() {
         error={status?.error ?? ''} refresh={() => void manager.refresh(managed)} configure={showSettings} manage
         close={() => { setPicker(null); requestAnimationFrame(() => composer.current?.focus()) }} />}
       {approval?.kind === 'ssh' && <SSHLogin resolve={approval.resolve} />}
-      {approval && !approval.kind && <Modal title={approval.title} close={() => approval.resolve(false)}><p className="modal-copy">{approval.description}</p><pre className="approval-detail">{approval.detail}</pre>
+      {approval && !approval.kind && <Modal key={approval.id} title={approval.title} close={() => approval.resolve(false)}>
+        <p className="modal-copy">{approval.description}</p>
+        <pre className="approval-detail">{approval.detail}</pre>
         {approval.diff && <div className="editor-conflict"><LineDiff file={approval.diff} /></div>}
-        <div className="modal-actions">{job === 'autopilot' && <><button type="button" className="secondary-button" onClick={pause}>Pause</button>
-          <button type="button" className="secondary-button" onClick={stop}>Stop</button></>}<button type="button" autoFocus className="secondary-button" onClick={() => approval.resolve(false)}>{approval.decline ?? 'Deny'}</button><button type="button" className={'primary-button ' + (approval.danger ? 'danger-button' : '')} onClick={() => approval.resolve(true)}>{approval.confirm}</button></div>
+        <form onSubmit={event => {
+          event.preventDefault()
+          const answers = new FormData(event.currentTarget)
+          approval.onBuildApproval?.(answers.has('retry'), answers.has('logs'))
+          approval.resolve(true)
+        }}>
+          {approval.onBuildApproval && <>
+            <label className="check-label"><input type="checkbox" name="retry" />Allow retries with these file paths until this task pauses or ends, including after edits</label>
+            <label className="check-label"><input type="checkbox" name="logs" />Share redacted build logs with the model</label>
+            <p className="modal-copy">The model gets the result and download details either way. Shared logs can contain sensitive data. For unattended builds, use Autopilot settings.</p>
+          </>}
+          <div className="modal-actions approval-actions">
+            {job === 'autopilot' && <>
+              <button type="button" className="secondary-button" onClick={pause}>Pause</button>
+              <button type="button" className="secondary-button" onClick={stop}>Stop</button>
+            </>}
+            <button type="button" autoFocus className="secondary-button" onClick={() => approval.resolve(false)}>{approval.decline ?? 'Deny'}</button>
+            <button type="submit" className={'primary-button ' + (approval.danger ? 'danger-button' : '')}>{approval.confirm}</button>
+          </div>
+        </form>
       </Modal>}
       </UsageProfiles.Provider>
       </DownloadContext.Provider>

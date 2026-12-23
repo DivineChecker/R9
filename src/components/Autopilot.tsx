@@ -5,13 +5,16 @@ import { limitFields, type Limits } from '../agent/budget'
 import { type AutoRun, type RunConfig } from '../store/autopilot'
 import { usd } from '../usage/pricing'
 import { Modal } from './common'
+import type { BuildPolicy } from '../agent/types'
+import { account } from '../store/storage'
 
-export function RunSettings({ config, save, close, autopilot }: {
-  config: RunConfig; save: (config: RunConfig) => void; close: () => void; autopilot: boolean
+export function RunSettings({ config, save, close, autopilot, builds }: {
+  config: RunConfig; builds?: BuildPolicy; save: (config: RunConfig, policy?: BuildPolicy) => void; close: () => void; autopilot: boolean
 }) {
   const [draft, setDraft] = useState(config)
+  const [policy, setPolicy] = useState(builds)
   return <Modal title={autopilot ? 'Autopilot settings' : 'Run limits'} close={close}>
-    <form onSubmit={event => { event.preventDefault(); save(draft); close() }}>
+    <form onSubmit={event => { event.preventDefault(); save(draft, policy); close() }}>
       <div className="autopilot-limits">
         {(Object.keys(limitFields) as (keyof Limits)[]).map(key => {
           const { title, min, max } = limitFields[key]
@@ -29,6 +32,16 @@ export function RunSettings({ config, save, close, autopilot }: {
           onChange={event => setDraft({ ...draft, spendLimit: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
       </label>
       <p className="modal-copy">Code and Autopilot count tokens and estimated costs across retries and resumes. With a spending limit, they pause before requests that would exceed it or lack a price. Actual billing may differ. Activity resets the idle timer.</p>
+      {policy && <>
+        <label className="form-label">Autopilot builds in this project
+          <select value={policy} onChange={event => setPolicy(event.target.value as BuildPolicy)}>
+            <option value="ask">Ask before each build</option>
+            <option value="status">Run automatically · keep logs private</option>
+            <option value="logs">Run automatically · share redacted logs</option>
+          </select>
+        </label>
+        <p className="modal-copy">Only enable automatic builds for trusted projects. Autopilot can upload selected files to your server and run project code{account === 'owner' ? ', install dependencies and build APKs using allowed registries' : ' in offline containers'}. The model gets results and download details. Shared logs may contain sensitive data.</p>
+      </>}
       {autopilot && <>
         <label className="form-label">Concurrent subagents
           <select value={agentLimit(draft.maxAgents)} onChange={event => setDraft({ ...draft, maxAgents: Number(event.target.value) })}>
@@ -82,6 +95,8 @@ export function RunPanel({ run, busy, pause, stop, resume, settings, storageLost
         {!!run.usage.unpriced && run.usage.unpriced !== run.usage.rounds && ' + unpriced usage'}
         {run.config.spendLimit !== undefined && ' / ' + usd(run.config.spendLimit)}
       </p>}
+      {busy && (stage === 'Starting build' || stage.startsWith('Running build · ')) &&
+        <p className="autopilot-budget" role="status">{stage}</p>}
       {run.reason && <p className="autopilot-reason">{run.reason}</p>}
       <ol className="autopilot-steps" aria-label="Autopilot task list">
         {run.steps.map((step, i) => <li key={i}><span>{step.title}</span><small className={'auto-' + step.status}>{step.status}</small></li>)}

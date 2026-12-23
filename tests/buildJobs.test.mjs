@@ -122,3 +122,131 @@ test('agent needs approval and credits only explicitly tested files on the same 
   await verifier.verify()
   assert.ok(rerun.includes('app/test.js'))
 })
+
+const apk = { name: 'runBuild', id: 'build-apk', input: {
+  kind: 'apk', directory: 'app', paths: ['app/package.json', 'app/app.json'],
+} }
+function autoBuild(t, buildPolicy, approve, status = 'passed') {
+  const requests = []
+  useWorkspace.setState({ files: { 'app/package.json': '{}', 'app/app.json': '{}', 'app/index.js': 'example' } })
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/jobs/start')) requests.push(JSON.parse(options.body))
+    if (url.endsWith('/jobs')) return Response.json({ jobs: [{
+      id: 'job', status, output: 'Build log contains sample-private-key',
+      ...(status === 'passed' ? { filename: 'app-debug.apk', size: 123 } : {}),
+    }] })
+    return Response.json({ id: 'job' })
+  })
+  const session = () => createToolSession(toolsForMode('Autopilot'), new AbortController().signal, approve, 0, {
+    buildPolicy, allowDelete: false, onExecution() {},
+  }, undefined, undefined, ['sample-private-key'])
+  return { requests, session }
+}
+
+test('automatic APK jobs can report success and download details without approval or model access to logs', async t => {
+  const { requests, session } = autoBuild(t, 'status', () => assert.fail('unexpected approval'))
+  const result = await session().toolCall(apk)
+  assert.equal(result.is_error, undefined)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].install, true)
+  assert.match(result.content, /app-debug.apk/)
+  assert.equal(JSON.parse(result.content).output, undefined)
+  assert.doesNotMatch(result.content, /sample-private-key/)
+  const bad = await session().toolCall({ ...apk, input: { ...apk.input, paths: ['missing'] } })
+  assert.equal(bad.is_error, true)
+  assert.equal(requests.length, 1)
+})
+
+test('sharing redacted logs remains opt-in and a failed job stays failed', async t => {
+  const { session } = autoBuild(t, 'logs', () => assert.fail('unexpected approval'), 'failed')
+  const result = await session().toolCall(apk)
+  assert.equal(result.is_error, true)
+  assert.match(result.content, /Build log contains \[redacted\]/)
+  assert.doesNotMatch(result.content, /sample-private-key|app-debug.apk/)
+})
+
+test('one Autopilot confirmation covers the build and optional retries only for this selection and session', async t => {
+  const approvals = []
+  const { requests, session } = autoBuild(t, undefined, async approval => {
+    approvals.push(approval)
+    approval.onBuildApproval(true, false)
+    return approvals.length === 1
+  })
+  const agent = session()
+  const first = await agent.toolCall(apk)
+  assert.equal(first.is_error, undefined)
+  assert.equal(JSON.parse(first.content).output, undefined)
+  const reversed = { ...apk, input: { ...apk.input, directory: 'app/', paths: [...apk.input.paths].reverse() } }
+  assert.equal((await agent.toolCall(reversed)).is_error, undefined)
+  assert.equal(approvals.length, 1)
+  const changed = { ...apk, input: { ...apk.input, paths: [...apk.input.paths, 'app/index.js'] } }
+  assert.ok((await agent.toolCall(changed)).is_error)
+  assert.ok((await agent.toolCall(changed)).is_error)
+  assert.equal(approvals.length, 2, 'a denial must not open the same prompt again')
+  assert.ok((await agent.toolCall({ ...apk, input: { ...apk.input, kind: 'test' } })).is_error)
+  assert.ok((await session().toolCall(apk)).is_error)
+  assert.equal(approvals.length, 4)
+  assert.equal(requests.length, 2)
+})
+
+test('Autopilot approvals do not authorize changed files mid-review or leak from model input', async t => {
+  const { requests, session } = autoBuild(t, 'ask', async () => {
+    useWorkspace.setState({ files: { ...useWorkspace.getState().files, 'app/index.js': 'updated' } })
+    return true
+  })
+  const result = await session().toolCall({ ...apk, input: { ...apk.input, buildPolicy: 'logs', retry: true } })
+  assert.match(result.content, /Workspace changed/)
+  assert.equal(requests.length, 0)
+})
+
+test('only the selected project remembers automatic build permission and deletion revokes it', async t => {
+  const data = new Map()
+  t.after(() => { delete globalThis.localStorage })
+  globalThis.localStorage = {
+    getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  }
+  const { buildPolicy, saveBuildPolicy, forgetAutopilot } = await import('../src/store/autopilot.ts')
+  assert.equal(buildPolicy('a'), 'ask')
+  assert.equal(saveBuildPolicy('a', 'logs'), true)
+  assert.equal(buildPolicy('a'), 'logs')
+  assert.equal(buildPolicy('b'), 'ask')
+  forgetAutopilot('a')
+  assert.equal(buildPolicy('a'), 'ask')
+})
+
+test('approval resolves immediately in activity and live build progress replaces one timer row', async t => {
+  const { log, useRuntime } = await import('../src/store/state.ts')
+  const { trackActivity, useActivity } = await import('../src/agent/activity.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const id = 'build-progress'
+  useRuntime.setState({ taskId: id })
+  const feed = trackActivity(id, [], () => {})
+  const labels = () => { t.mock.timers.tick(150); return useActivity.getState()[id].steps.map(step => step.label) }
+  log('Requested approval · Build')
+  assert.equal(labels().at(-1), 'Waiting for approval')
+  log('Approved · Build')
+  assert.equal(labels().at(-1), 'Approved')
+  useRuntime.setState({ stage: 'Starting build' })
+  useRuntime.setState({ stage: 'Running build · 1s' })
+  useRuntime.setState({ stage: 'Running build · 3s' })
+  assert.deepEqual(labels(), ['Approved', 'Starting build', 'Running build · 3s'])
+  useRuntime.setState({ stage: 'Build passed' })
+  assert.equal(labels().at(-1), 'Build passed')
+  log('Requested approval · Delete')
+  log('Denied · Delete')
+  assert.equal(labels().at(-1), 'Denied')
+  assert.ok(!labels().includes('Waiting for approval'))
+  feed.finish()
+})
+
+test('a build service error clears the starting state after approval', async t => {
+  const { useRuntime } = await import('../src/store/state.ts')
+  useWorkspace.setState({ files: { 'app/package.json': '{}', 'app/app.json': '{}' } })
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'Session expired.' }, { status: 401 }))
+  const result = await createToolSession(toolsForMode('Autopilot'), new AbortController().signal,
+    async () => true, 0, { allowDelete: false, onExecution() {} }).toolCall(apk)
+  assert.ok(result.is_error)
+  assert.match(result.content, /Session expired/)
+  assert.equal(useRuntime.getState().stage, 'Build status unavailable')
+})

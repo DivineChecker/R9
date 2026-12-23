@@ -16,7 +16,7 @@ import { filesChanged, progressGuard, taskHistory } from './progress'
 import { autoCompact, protocolHistory } from './context'
 import { taskSystemPrompt } from './prompts'
 import { createToolSession, fields, textParam, toolsForMode } from './tools'
-import type { ApiMessage, Approve, ToolBlock, ToolResult } from './types'
+import type { ApiMessage, Approve, BuildPolicy, ToolBlock, ToolResult } from './types'
 import type { RunResult } from '../sandbox/types'
 import type { execute } from '../sandbox/runner'
 import type { WebSession } from './web'
@@ -74,7 +74,8 @@ export function runSummary(status: RunStatus, reason: string, run: AutoRun, diff
   ].join('\n\n')
 }
 
-export async function runAutopilot({ goal, router, signal, approve, get, update, keys, runSandbox, openAgentRouter, web, artifacts, updates }: {
+export async function runAutopilot({ goal, buildPolicy = 'ask', router, signal, approve, get, update, keys, runSandbox, openAgentRouter, web, artifacts, updates }: {
+  buildPolicy?: BuildPolicy
   updates?: Updates
   goal: string; router: Router; signal: AbortSignal; approve: Approve
   get: () => AutoRun; update: (patch: Partial<AutoRun>) => void; keys: string[]; runSandbox?: typeof execute; openAgentRouter?: OpenAgentRouter; web?: WebSession; artifacts?: ArtifactSession
@@ -95,7 +96,7 @@ export async function runAutopilot({ goal, router, signal, approve, get, update,
   let finish: string | undefined
   let recovering = false
   const session = createToolSession(enabled, signal, openAgentRouter ? agentApproval(approve, 'Main agent') : approve, 0, {
-    ...settings.config, onExecution: result => { execution = result }, runSandbox,
+    ...settings.config, buildPolicy, onExecution: result => { execution = result }, runSandbox,
   }, web, artifacts, keys, verifier.recordBuildTests)
   const messages: ApiMessage[] = []
   const goalMessage: ApiMessage = { role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({

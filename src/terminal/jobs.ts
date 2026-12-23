@@ -73,6 +73,8 @@ export async function downloadJob(job: Job) {
 }
 
 export async function approvedBuild(kind: BuildKind, files: object[], signal: AbortSignal, install: boolean) {
+  signal.throwIfAborted()
+  useRuntime.setState({ stage: 'Starting build' })
   await jobRequest('/session', {}, signal)
   const id = (await jobRequest('/jobs/start', { kind, files, install }, signal)).id
   const cancel = () => { void jobRequest('/jobs/cancel', { id }).catch(() => {}) }
@@ -84,7 +86,10 @@ export async function approvedBuild(kind: BuildKind, files: object[], signal: Ab
       const { jobs } = await jobRequest('/jobs', {}, signal)
       const job = jobs.find((item: Job) => item.id === id) as Job | undefined
       if (!job) throw Error('Build result unavailable. Check background jobs.')
-      if (job.status !== 'running') return job
+      if (job.status !== 'running') {
+        useRuntime.setState({ stage: 'Build ' + job.status })
+        return job
+      }
       useRuntime.setState({ stage: 'Running build · ' + Math.floor((Date.now() - started) / 1000) + 's' })
       await new Promise(resolve => setTimeout(resolve, 1800))
     }

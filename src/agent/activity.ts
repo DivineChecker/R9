@@ -90,7 +90,14 @@ export function trackActivity(id: string, keys: string[], touch: () => void, ela
   add(elapsed ? 'Resuming task' : 'Preparing task')
   const unsubscribe = useRuntime.subscribe((current, previous) => {
     if (current.taskId !== id) return
-    if (current.stage !== previous.stage && current.stage.startsWith('Running build · ')) touch()
+    if (current.stage !== previous.stage && current.stage.startsWith('Running build · ')) {
+      touch()
+      const last = steps.at(-1)
+      if (last?.label.startsWith('Running build · ')) { last.label = current.stage; schedule() }
+      else add(current.stage)
+    }
+    if (current.stage !== previous.stage && ['Starting build', 'Build passed', 'Build failed', 'Build canceled', 'Build status unavailable'].includes(current.stage))
+      add(current.stage)
     if (current.stage !== previous.stage && ['Verifying changes', 'Summarizing session context',
       'Continuing after output limit', 'Saving starting checkpoint', 'Autopilot is planning', 'Planning'].includes(current.stage))
       add(current.stage)
@@ -99,6 +106,10 @@ export function trackActivity(id: string, keys: string[], touch: () => void, ela
       const action = entry.text.split(' · ')[0]
       if (Object.hasOwn(actions, action)) add(actions[action])
       if (action === 'Requested approval') add('Waiting for approval')
+      if (action === 'Approved' || action === 'Denied') {
+        if (steps.at(-1)?.label === 'Waiting for approval') steps.pop()
+        add(action)
+      }
     }
   })
   function stream(agent = ''): OnProgress {
@@ -182,6 +193,7 @@ export function trackActivity(id: string, keys: string[], touch: () => void, ela
     stream, add, updates,
     finish() {
       draft = ''
+      if (steps.at(-1)?.label === 'Waiting for approval') steps.pop()
       ended = Date.now()
       unsubscribe()
       clearTimeout(pending)

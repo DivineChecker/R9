@@ -272,6 +272,10 @@ Enter the CostPerToken key at the hidden prompt or press Enter to keep the exist
 
 On your VPS or private Weeny deployment, open **+ → Background jobs**. Select the project directory and saved files, including manifests and any lockfile. Each job copies up to 300 files, 750 KB per file and 2 MB total. The default job runs offline for up to three minutes with Node, npm, Python, TypeScript and Vite.
 
+In **Autopilot → Settings → Autopilot builds in this project**, choose whether to approve builds individually (default) or allow automatic builds with private or shared logs. The setting applies to this project and account in the current browser, including resumed runs. Only enable it for trusted projects. It allows the agent to upload selected files and run project code on your server, including owner-only package installation and Android jobs. Other permissions, such as connecting a provider or running SSH commands, stay separate.
+
+When approving a single Autopilot build you can allow retries for the same preset, directory, install option and file paths, including edited contents, until the run pauses or ends. Autopilot receives status and download details without a second prompt. Logs stay in **Background jobs** unless you choose to send redacted logs to the model. Redaction may miss sensitive data. Code mode still requests separate approval for running and sharing output.
+
 The owner can select **Install dependencies before running** or approve a Code or Autopilot request for `runBuild` with `install: true`. The job has eight minutes to install and run the command. Edit the manifest to add packages. Each new job starts empty, so include the install option on every test or build that needs it. The browser sandbox stays offline. The agent requests separate approval to share logs.
 
 - npm uses `npm ci` with a lockfile or `npm install` without one. Install scripts are disabled. Use **Install dependencies** to check resolution and download the npm lockfile (up to 2 MB).

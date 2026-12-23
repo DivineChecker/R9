@@ -678,6 +678,9 @@ kbd { font: inherit; }
 }
 
 /* Connection directory and model routing */
+.home-shell .modal:has(.approval-actions) { width: min(560px, calc(100vw - 24px)); }
+.home-shell .approval-actions { flex-wrap: wrap; position: sticky; bottom: -22px; background: #2b2b29; padding: 10px 0 16px; }
+.home-shell .approval-actions button { white-space: normal; overflow-wrap: anywhere; }
 .home-shell .modal:has(.connections) { width: min(564px, calc(100vw - 24px)); scrollbar-width: thin; }
 .connections { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
 .connections .model-tabs { margin-block: 15px; }
