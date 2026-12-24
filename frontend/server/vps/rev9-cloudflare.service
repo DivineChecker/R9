@@ -1,0 +1,18 @@
+[Unit]
+Description=Rev9 Cloudflare Tunnel
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=rev9-cloudflare
+RuntimeDirectoryMode=0700
+ExecStart=/bin/bash /opt/rev9/current/server/vps/cloudflare.sh run
+Restart=always
+RestartSec=10
+TimeoutStopSec=45
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

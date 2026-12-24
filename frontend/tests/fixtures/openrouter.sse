@@ -1,0 +1,3 @@
+data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"[sample]","signature":null,"id":"reasoning-text-1","index":0}]}}]}
+
+data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":6,"completion_tokens_details":{"reasoning_tokens":4}}}

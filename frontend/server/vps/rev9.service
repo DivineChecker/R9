@@ -1,0 +1,27 @@
+[Unit]
+Description=Rev9 Studio
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=rev9
+Group=rev9
+SupplementaryGroups=docker
+WorkingDirectory=/opt/rev9/current
+Environment=HOME=/var/lib/rev9 REV9_DEPLOYMENT=vps REV9_DATA_DIR=/var/lib/rev9
+EnvironmentFile=/opt/rev9/current/vps.env
+EnvironmentFile=-/run/rev9-cloudflare/quick.env
+ExecStart=/opt/rev9/current/node server/terminal/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+# The Docker daemon and the job broker must see the same temporary socket.
+PrivateTmp=false
+ReadWritePaths=/tmp /var/lib/rev9
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
