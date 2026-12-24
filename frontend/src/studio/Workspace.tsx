@@ -1,5 +1,6 @@
 import { ExternalLink, Monitor, RotateCw, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { IconButton, Modal } from '../components/common'
 import { ACTIVE, ago, useAction, useApi, type Check } from './api'
 import { AppSettings } from './AppSettings'
@@ -54,7 +55,8 @@ function Versions({ state, reload }: ProjectContext) {
   const { busy, act } = useAction()
   const active = ACTIVE.includes(state.run?.status ?? '')
   return <div className="st-panel">{state.versions.map((v, i) => <div className="st-row st-line" key={v.id}><span><b>Version {v.number}</b> <em className={'st-tag ' + (v.status === 'passed' ? 'live' : '')}>{v.status === 'passed' ? 'Tests passed' : v.status === 'edited' ? 'Edited' : 'Unfinished'}</em><small>{v.label} · {ago(v.created_at)}</small></span>
-    {i > 0 && <button className="secondary-button" data-testid={'restore-version-' + v.number} disabled={!!busy || active} onClick={() => void act(v.id, async () => { await api.send('POST', `/projects/${state.project.id}/versions/${v.id}/restore`); await reload() })}>{busy === v.id ? 'Restoring' : 'Restore'}</button>}</div>)}
+    <span className="st-actions">{v.status === 'passed' && v.run_id && <Link className="secondary-button" to={`/p/${state.project.id}/replay/${v.run_id}`} data-testid={'version-replay-' + v.number}>Replay</Link>}
+    {i > 0 && <button className="secondary-button" data-testid={'restore-version-' + v.number} disabled={!!busy || active} onClick={() => void act(v.id, async () => { await api.send('POST', `/projects/${state.project.id}/versions/${v.id}/restore`); await reload() })}>{busy === v.id ? 'Restoring' : 'Restore'}</button>}</span></div>)}
     {!state.versions.length && <p className="st-empty">Each build saves a version you can return to.</p>}</div>
 }
 

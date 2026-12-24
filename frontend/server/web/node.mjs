@@ -65,7 +65,7 @@ function requestPinned(url, address, signal) {
   })
 }
 
-export async function readPublicPage(start, signal, { resolve = lookup, request = requestPinned } = {}) {
+export async function readPublicPage(start, signal, { resolve = lookup, request = requestPinned, maxBytes = 512_000, maxText = 12_000, extraKinds = [] } = {}) {
   const url = publicURL(start.href)
   const address = await pinnedAddress(url, signal, resolve)
   const response = await request(url, address, signal)
@@ -79,12 +79,12 @@ export async function readPublicPage(start, signal, { resolve = lookup, request 
     }
     if (statusCode < 200 || statusCode >= 300) throw new WebError(502, 'The page returned an HTTP error.')
     const kind = String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
-    if (!['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'].includes(kind))
+    if (!['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown', ...extraKinds].includes(kind))
       throw new WebError(415, 'This page does not provide supported readable text.')
     if (headers['content-encoding'] && headers['content-encoding'] !== 'identity')
       throw new WebError(415, 'This page requires unsupported response compression.')
-    if (Number(headers['content-length']) > 512_000) throw new WebError(413, 'The page exceeded the 512 KB limit.')
-    const bytes = await boundedBytes(Readable.toWeb(response), 512_000, signal)
+    if (Number(headers['content-length']) > maxBytes) throw new WebError(413, `The page exceeded the ${Math.round(maxBytes / 1000)} KB limit.`)
+    const bytes = await boundedBytes(Readable.toWeb(response), maxBytes, signal)
     const charset = /charset=\s*"?([\w-]+)/i.exec(String(headers['content-type']))?.[1] ?? 'utf-8'
     const decoder = new TextDecoder(['utf-8', 'utf8', 'windows-1252', 'iso-8859-1'].includes(charset.toLowerCase()) ? charset : 'utf-8')
     const source = decoder.decode(bytes)
@@ -98,7 +98,7 @@ export async function readPublicPage(start, signal, { resolve = lookup, request 
       'No readable text was found in the page response.')
     const loadingScreen = hasScript && text.length < 600 &&
       /\b(?:loading (?:renderer|app(?:lication)?)\b|enable javascript\b|javascript is required\b)/i.test(text)
-    return { url: url.href, title, text: text.slice(0, 12_000), truncated: text.length > 12_000,
+    return { url: url.href, title, text: text.slice(0, maxText), truncated: text.length > maxText,
       ...(loadingScreen && { limited: 'client-rendered' }) }
   } finally { response.destroy() }
 }

@@ -27,6 +27,7 @@ INDEXES = {
     "connections": [IndexModel([("user_id", ASCENDING), ("position", ASCENDING)])],
     "files": [IndexModel([("id", ASCENDING)], unique=True), IndexModel([("project_id", ASCENDING)])],
     "publications": [IndexModel([("project_id", ASCENDING)], unique=True), IndexModel([("slug", ASCENDING)], unique=True)],
+    "replays": [IndexModel([("slug", ASCENDING)], unique=True), IndexModel([("run_id", ASCENDING)], unique=True)],
     "usage": [IndexModel([("user_id", ASCENDING), ("month", ASCENDING)], unique=True)],
 }
 

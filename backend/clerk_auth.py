@@ -41,7 +41,8 @@ def _secret_key() -> str:
 
 def _is_production() -> bool:
     # Only production instances are served through the /api/__clerk proxy.
-    return _publishable_key().startswith("pk_live_")
+    # A self-hosted studio uses its own Clerk domain instead and sets CLERK_PROXY=0.
+    return _publishable_key().startswith("pk_live_") and os.environ.get("CLERK_PROXY") != "0"
 
 
 def _client_ip(request: Request) -> str:

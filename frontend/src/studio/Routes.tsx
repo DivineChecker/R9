@@ -8,6 +8,7 @@ import { Home } from './Home'
 import { Landing } from './Landing'
 import { Owner } from './Owner'
 import { ProjectPage } from './ProjectPage'
+import { PrivateReplay, PublicReplay } from './ReplayPages'
 import { Settings } from './Settings'
 
 const Classic = lazy(() => import('./Classic'))
@@ -48,9 +49,11 @@ export function StudioRoutes() {
   return <Routes>
     <Route path="/sign-in/*" element={<AuthPage><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthPage>} />
     <Route path="/sign-up/*" element={<AuthPage><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthPage>} />
+    <Route path="/replay/:slug" element={<PublicReplay />} />
     <Route element={<><Show when="signed-in"><SessionLayout /></Show><Show when="signed-out"><SignedOut /></Show></>}>
       <Route path="/" element={<Home />} />
       <Route path="/p/:id" element={<ProjectPage />} />
+      <Route path="/p/:id/replay/:runId" element={<PrivateReplay />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/owner" element={<Owner />} />
       <Route path="/classic" element={<Suspense fallback={<p className="st-center">Opening the classic workspace</p>}><Classic /></Suspense>} />

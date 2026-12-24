@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { IconButton } from '../components/common'
 import { useAction, useApi, useSession } from './api'
 import { ConnectionList } from './Connections'
+import { SearchSettings } from './SearchSettings'
 import { Shell, useProjectList } from './Shell'
 
 function MemoryEditor() {
@@ -27,6 +28,7 @@ export function Settings() {
   return <Shell projects={projects}><div className="st-page">
     <h1>Settings</h1>
     <section><h2>AI connections</h2><ConnectionList /></section>
+    <section><h2>Web search</h2><SearchSettings /></section>
     <section><h2>Memory</h2><MemoryEditor /></section>
     <section><h2>This month</h2><dl className="st-stats">
       <div><dt>Running time</dt><dd data-testid="usage-minutes">{me.usage.minutes} min{me.role !== 'admin' && ` of ${me.limits.monthly_minutes}`}</dd></div>

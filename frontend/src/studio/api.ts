@@ -1,12 +1,13 @@
 import { useAuth } from '@clerk/react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 
-const BASE = import.meta.env.REACT_APP_BACKEND_URL + '/api'
+export const BASE = import.meta.env.REACT_APP_BACKEND_URL + '/api'
 export type Api = ReturnType<typeof useApi>
 export type Me = {
   user_id: string; email: string; name: string; role: 'admin' | 'member'; status: 'active' | 'waiting' | 'suspended'; needs_owner: boolean
   memory: { enabled: boolean; items: { id: string; text: string }[] }
   limits: Record<string, number>; usage: { minutes: number; tokens: number }; connections: number
+  search: string | null
   computers: { cloud: boolean; server: boolean }
 }
 export type Check = { name: string; viewport: 'desktop' | 'phone'; ok: boolean; shot_id: string; at: string }
@@ -16,7 +17,7 @@ export type Run = {
   plan: { title: string; summary: string; steps: string[]; checks: string[] } | null
 }
 export type StudioEvent = { seq: number; type: string; text: string; detail: string; at: string; run_id?: string; shot_id?: string; status?: string }
-export type Version = { id: string; number: number; sha: string; label: string; status: string; created_at: string }
+export type Version = { id: string; number: number; sha: string; label: string; status: string; created_at: string; run_id: string }
 export type Publication = { status: string; url: string; error: string; current: string | null; releases: { sha: string; number: number; label: string; at: string }[] }
 export type Project = { id: string; name: string; driver: 'cloud' | 'local'; preview_url?: string; app_running?: boolean; updated_at: string; secret_names: string[]; run_status?: string; live_url?: string }
 export type ProjectState = { project: Project; events: StudioEvent[]; run: Run | null; publication: Publication | null; versions: Version[] }

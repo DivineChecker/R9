@@ -10,6 +10,7 @@ from core import ACTIVE, DEFAULTS, USER_LIMITS, db, limits_for, month, new_id, n
 from members import IN_ENV, ROLES, active_member, admin_member, current_member, has_owner
 from providers import BUILTIN_MODEL, PROVIDERS, SESSION_KEYS, ModelError, builtin_available, list_models
 from sandbox import SandboxError, cloud_ready, local_ready
+from web import WebError, search_source, tavily
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger("rev9.account")
@@ -25,6 +26,7 @@ async def me(member: dict = Depends(current_member)):
         out["limits"] = {k: limits[k] for k in USER_LIMITS}
         out["usage"] = {"minutes": round(used.get("seconds", 0) / 60, 1), "tokens": used.get("tokens", 0)}
         out["connections"] = await db.connections.count_documents({"user_id": member["user_id"]})
+        out["search"] = await search_source(member["user_id"], member.get("search_key_enc"))
         out["computers"] = {"cloud": cloud_ready(), "server": member["role"] == "admin" and local_ready()}
     return out
 
@@ -127,11 +129,31 @@ async def tab_key(conn_id: str, body: TabKey, member: dict = Depends(active_memb
     return {"ok": True}
 
 
+class SearchKey(BaseModel):
+    key: str = Field(min_length=8, max_length=300)
+
+
+@router.put("/search-key")
+async def save_search_key(body: SearchKey, member: dict = Depends(active_member)):
+    try:
+        await tavily("Rev9 Studio connection check", body.key.strip())
+    except WebError as error:
+        raise HTTPException(400, str(error).replace(" Check it in AI connections.", ""))
+    await db.users.update_one({"user_id": member["user_id"]}, {"$set": {"search_key_enc": seal(body.key.strip())}})
+    return {"ok": True}
+
+
+@router.delete("/search-key")
+async def remove_search_key(member: dict = Depends(active_member)):
+    await db.users.update_one({"user_id": member["user_id"]}, {"$unset": {"search_key_enc": ""}})
+    return {"ok": True}
+
+
 # Owner controls
 
 @router.get("/users")
 async def users(member: dict = Depends(admin_member)):
-    rows = await db.users.find(IN_ENV, {"_id": 0, "memory": 0}).sort("created_at", -1).to_list(1000)
+    rows = await db.users.find(IN_ENV, {"_id": 0, "memory": 0, "search_key_enc": 0}).sort("created_at", -1).to_list(1000)
     used = {u["user_id"]: u async for u in db.usage.find({"month": month()}, {"_id": 0})}
     rate = (await settings())["vm_hour_usd"]
     counts = {r["_id"]: r["n"] for r in await db.projects.aggregate([{"$match": {"deleted_at": None}}, {"$group": {"_id": "$user_id", "n": {"$sum": 1}}}]).to_list(5000)}

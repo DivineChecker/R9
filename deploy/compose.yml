@@ -1,0 +1,45 @@
+name: rev9-studio
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: rev9
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes: [mongo:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+  api:
+    image: rev9-studio-api:${TAG}
+    restart: unless-stopped
+    init: true
+    env_file: [/etc/rev9-studio/app.env]
+    environment:
+      MONGO_URL: mongodb://rev9:${MONGO_PASSWORD}@mongo:27017/?authSource=admin
+      DB_NAME: rev9_studio
+      STORAGE_DIR: /var/lib/rev9-files
+      LOCAL_SANDBOX: "1"
+      CLERK_PROXY: "0"
+    volumes: [files:/var/lib/rev9-files, projects:/var/lib/rev9]
+    depends_on:
+      mongo: { condition: service_healthy }
+    pids_limit: 4096
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:8001/api/health"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  web:
+    image: rev9-studio-web:${TAG}
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports: ["${HTTP_BIND}:80", "${HTTPS_BIND}:443"]
+    volumes: [caddy:/data]
+    depends_on:
+      api: { condition: service_healthy }
+volumes: { mongo: {}, files: {}, projects: {}, caddy: {} }

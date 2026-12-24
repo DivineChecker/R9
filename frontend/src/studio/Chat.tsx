@@ -1,6 +1,7 @@
-import { Check, ChevronRight, CircleAlert, Pause, Play, Square } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, Clapperboard, Pause, Play, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
+import { Link } from 'react-router-dom'
 import { ACTIVE, useAction, useApi, useSession, type StudioEvent } from './api'
 import { Composer, type Mode } from './Composer'
 import { ConnectDialog } from './Connections'
@@ -48,7 +49,8 @@ function Outcome({ state, control, busy }: { state: ProjectContext['state']; bus
       <button className="secondary-button" data-testid="stop-paused-button" disabled={!!busy} onClick={() => control('stop')}>Stop here</button></div>
   </section> : null
   if (run.status === 'done') return <section className="st-card good" data-testid="done-card"><h2><Check size={17} /> It works</h2><Markdown>{run.summary}</Markdown>
-    <p className="st-hint">Passed {new Set(run.checks.filter(c => c.ok).map(c => c.name)).size} browser tests. Open Tests to see the screenshots.</p></section>
+    <p className="st-hint">Passed {new Set(run.checks.filter(c => c.ok).map(c => c.name)).size} browser tests. Open Tests to see the screenshots.</p>
+    <div className="st-actions"><Link className="secondary-button" to={`/p/${state.project.id}/replay/${run.id}`} data-testid="watch-replay-link"><Clapperboard size={15} /> Watch the replay</Link></div></section>
   if (run.status === 'incomplete') return <section className="st-card attention" data-testid="incomplete-card"><h2>Not finished</h2><Markdown>{run.summary}</Markdown>
     <h3>Still open</h3><ul>{run.problems.map((p, i) => <li key={i}>{p}</li>)}</ul></section>
   if (run.status === 'failed') return <section className="st-card attention" data-testid="failed-card"><h2>The run stopped</h2><p>{run.reason}</p></section>

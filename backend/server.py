@@ -11,6 +11,7 @@ import preview
 import projects
 import publishing
 import relay
+import replays
 from clerk_auth import clerk_router
 from core import INDEXES, db
 
@@ -45,4 +46,5 @@ app.include_router(members.router)
 app.include_router(preview.router)
 app.include_router(account.router)
 app.include_router(projects.router)
+app.include_router(replays.router)
 app.include_router(relay.router)
