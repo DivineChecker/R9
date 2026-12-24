@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Modal, RevMark } from '../components/common'
 import { BASE, messageOf, useAction, useApi, useSession } from './api'
 import { ReplayPlayer, type Replay } from './ReplayPlayer'
-import { Shell, useProjectList } from './Shell'
+import { Shell } from './Shell'
 
 export function PublicReplay() {
   const { slug = '' } = useParams()
@@ -41,7 +41,6 @@ function ShareDialog({ link, busy, share, stop, close }: { link: string; busy: b
 export function PrivateReplay() {
   const { id = '', runId = '' } = useParams()
   const api = useApi()
-  const projects = useProjectList()
   const { busy, act } = useAction()
   const [data, setData] = useState<{ replay: Replay; slug: string | null } | null>(null)
   const [error, setError] = useState('')
@@ -57,7 +56,7 @@ export function PrivateReplay() {
     shots.current.set(shot, made)
     return made
   }, [api, id])
-  return <Shell projects={projects}><div className="rp-private">
+  return <Shell><div className="rp-private">
     <div className="st-row"><Link to={'/p/' + id} className="secondary-button" data-testid="replay-back-link"><ArrowLeft size={14} /> Project</Link>
       {data && <button className="primary-button" data-testid="share-replay-button" onClick={() => setOpen(true)}><Link2 size={15} /> {data.slug ? 'Shared' : 'Share'}</button>}</div>
     {error && <p className="st-empty" role="alert">{error}</p>}

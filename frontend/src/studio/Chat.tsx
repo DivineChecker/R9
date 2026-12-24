@@ -2,7 +2,7 @@ import { Check, ChevronRight, CircleAlert, Clapperboard, Pause, Play, Square } f
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { Link } from 'react-router-dom'
-import { ACTIVE, useAction, useApi, useSession, type StudioEvent } from './api'
+import { ACTIVE, useAction, useApi, useSession, worked, type StudioEvent } from './api'
 import { Composer, type Mode } from './Composer'
 import { ConnectDialog } from './Connections'
 import type { ProjectContext } from './ProjectPage'
@@ -97,11 +97,11 @@ export function Chat({ state, reload }: ProjectContext) {
       {run?.partial && <div className="st-reply markdown"><Markdown>{run.partial}</Markdown></div>}
       <Outcome state={state} control={control} busy={busy} />
     </div>
-    {active && <div className="st-progress" role="status" data-testid="run-progress"><span className="st-pulse" /><b>{run?.stage || 'Starting'}</b><small>{Math.max(1, Math.round((run?.seconds ?? 0) / 60))} min</small>
+    {active && <div className="st-progress" role="status" data-testid="run-progress"><span className="st-pulse" /><b>{run?.stage || 'Starting'}</b><small>{worked(run?.seconds ?? 0)}</small>
       <button className="icon-button" aria-label="Pause" title="Pause" data-testid="pause-run-button" disabled={!!busy} onClick={() => control('pause')}><Pause size={16} /></button>
       <button className="icon-button" aria-label="Stop" title="Stop" data-testid="stop-run-button" disabled={!!busy} onClick={() => control('stop')}><Square size={15} /></button></div>}
     <div className="st-compose"><Composer text={text} setText={setText} files={files} setFiles={setFiles} busy={!!busy} mode={active ? undefined : mode} setMode={setMode}
-      placeholder={active ? 'Add a detail or change direction' : mode === 'ask' ? 'Ask a question' : 'What should change?'} submit={() => me.connections ? send() : setConnect(true)} /></div>
+      placeholder={active ? 'Working on its own. You can close this tab, or add a detail' : mode === 'ask' ? 'Ask a question' : 'What should change?'} submit={() => me.connections ? send() : setConnect(true)} /></div>
     {connect && <ConnectDialog close={() => setConnect(false)} done={() => { setConnect(false); void refresh().then(send) }} />}
   </section>
 }

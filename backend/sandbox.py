@@ -7,6 +7,7 @@ import re
 import shlex
 import signal
 import socket
+import time
 from pathlib import Path
 
 import httpx
@@ -74,6 +75,25 @@ class Sandbox:
         base = f"{self.home}/.rev9/{name}"
         await self.exec(f"setsid nohup bash -c {q(command)} > {base}.log 2>&1 < /dev/null & echo $! > {base}.pid", 30,
                         env={**env, "PORT": str(port), "HOST": "0.0.0.0", "DATA_DIR": f"{self.home}/data", "NODE_ENV": "production"}, cwd=cwd)
+
+    async def run_long(self, command: str, minutes: int, env: dict | None = None, cwd: str = "workspace") -> tuple[int, str]:
+        """Runs beyond the limit of a single call: started in the background, then watched."""
+        base = f"{self.home}/.rev9/job"
+        wrapped = "( " + command + "\n); echo $? > " + base + ".code"
+        await self.stop_service("job")
+        await self.exec(f"rm -f {base}.code; setsid nohup bash -c {q(wrapped)} > {base}.log 2>&1 < /dev/null & echo $! > {base}.pid", 30, env=env, cwd=cwd)
+        deadline = time.monotonic() + minutes * 60
+        delay = 1.0
+        try:
+            while time.monotonic() < deadline:
+                await asyncio.sleep(delay)
+                delay = min(delay * 1.5, 10)
+                code, out = await self.exec("cat .rev9/job.code 2>/dev/null || { kill -0 $(cat .rev9/job.pid) 2>/dev/null && echo busy; }", 20, cwd="")
+                if out.strip() != "busy":
+                    return int(out.strip() or 137), (await self.exec("tail -c 60000 .rev9/job.log", 20, cwd=""))[1]
+            return 124, await self.logs("job", 60) + f"\nCommand stopped after {minutes} minutes."
+        finally:
+            await self.stop_service("job")
 
     async def stop_service(self, name: str):
         base = f"{self.home}/.rev9/{name}"

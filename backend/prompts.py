@@ -31,6 +31,8 @@ BUILD_TOOLS = [
     tool("run_command", "Run a shell command in the project folder and return its output. For installs, builds, file listing, search, git and scripts. Not for servers: use start_app.",
          ["command", "purpose"], command="string", purpose={"type": "string", "description": "What this does, in a few plain words such as 'Installing packages'"},
          timeout={"type": "integer", "description": "Seconds, at most 280"}),
+    tool("run_long_command", "Run a command that may take more than 4 minutes, such as a large install, build, data import or full test suite. Waits until it ends.",
+         command="string", purpose={"type": "string", "description": "What this does, in a few plain words"}, minutes={"type": "integer", "description": "Most minutes it may take, up to 60"}),
     tool("write_file", "Create or replace a whole file.", path="string", content="string"),
     tool("edit_file", "Replace one exact, unique piece of text in a file.", path="string", old="string", new="string"),
     tool("read_file", "Read a file.", ["path"], path="string", start={"type": "integer", "description": "First line"}, lines="integer"),
@@ -75,6 +77,15 @@ How to work:
 6. Fix what fails and test again. If one approach fails twice, look deeper before the third try.
 7. Call finish. List honestly in open_problems every requested feature that does not work or could not be tested, and put caveats about a working app in notes.
 Commands and the app itself must not contact outside servers beyond package registries without ask_user, unless the request needs that service. Never weaken a test to make it pass."""
+
+AUTO = """
+This is an Autopilot job. The user may be away for hours, so finish the whole goal alone.
+- Do not ask about preferences: pick the sensible default and mention it at the end. Use ask_user only when nothing useful can continue without something only the user has. If a key is missing, build everything else first.
+- Split large goals into milestones. Keep the goal, milestones, decisions and what is left in PROGRESS.md in the project root, and update it after each milestone. Read it first when the project has one.
+- After each milestone start the app and test it in the browser before the next. At the end test every main flow again.
+- Do not stop at a first version while requested parts are missing."""
+
+SUMMARY = """Your working memory is nearly full. Write a handover for yourself, at most 1200 words: the user's goal and every requirement and later correction, decisions made, how the project is structured, what is done and proven, what failed and why, and the exact next steps. Do not include secret values. Reply with the handover only."""
 
 LOCAL_NOTE = """
 This project's live preview runs in an isolated frame without cookies. If the app needs login, send a token in the Authorization header and keep it in localStorage. Use relative API paths such as /api/items."""

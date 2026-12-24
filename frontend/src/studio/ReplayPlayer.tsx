@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Pause, Play, RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
+import { worked } from './api'
 
 export type Replay = {
   title: string; request: string; plan: { summary: string; steps: string[]; checks: string[] } | null; work: string[]; work_total: number
@@ -66,7 +67,7 @@ export function ReplayPlayer({ replay, load }: { replay: Replay; load: (id: stri
       {at === last ? <button className="icon-button" aria-label="Play again" data-testid="replay-again-button" onClick={() => { setAt(0); setPlaying(true) }}><RotateCcw size={18} /></button>
         : <button className="icon-button" aria-label={playing ? 'Pause' : 'Play'} data-testid="replay-play-button" onClick={() => setPlaying(!playing)}>{playing ? <Pause size={18} /> : <Play size={18} />}</button>}
       <button className="icon-button" aria-label="Next" data-testid="replay-next-button" disabled={at === last} onClick={() => go(at + 1)}><ChevronRight size={20} /></button>
-      <span className="st-hint">{Math.max(1, Math.round(replay.seconds / 60))} min of work, {replay.tests} {replay.tests === 1 ? 'test' : 'tests'} passed{replay.fixes ? `, ${replay.fixes} failed ${replay.fixes === 1 ? 'check' : 'checks'} on the way` : ''}</span>
+      <span className="st-hint">{worked(replay.seconds)} of work, {replay.tests} {replay.tests === 1 ? 'test' : 'tests'} passed{replay.fixes ? `, ${replay.fixes} failed ${replay.fixes === 1 ? 'check' : 'checks'} on the way` : ''}</span>
     </div>
   </section>
 }

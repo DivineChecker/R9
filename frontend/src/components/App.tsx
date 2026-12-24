@@ -44,11 +44,18 @@ import { ChatHome } from './ChatHome'
 import { Modal } from './common'
 import { ModelPicker, modelTitle, QuickModels } from './Models'
 import { ProviderSettings } from './ProviderSettings'
+import { DRAFT } from '../studio/Landing'
+import { useAutopilotJob } from '../studio/useAutopilotJob'
 
 type PromptState = Approval & { id: string; resolve: (answer: boolean) => void }
 
 export function App() {
-  const [options, setOptions] = useState<ChatOptions>(() => getSaved(CHAT_OPTIONS_KEY, { mode: 'Code', detail: 'Standard' }))
+  const [options, setOptions] = useState<ChatOptions>(() => {
+    const saved = getSaved<ChatOptions>(CHAT_OPTIONS_KEY, { mode: 'Autopilot', detail: 'Standard' })
+    if (getSaved('autopilot-default', false)) return saved
+    setSaved('autopilot-default', true)
+    return { ...saved, mode: 'Autopilot' }
+  })
   useEffect(() => { setSaved(CHAT_OPTIONS_KEY, options) }, [options])
   const chat = useWorkspace(state => state.chat)
   const memory = useWorkspace(state => state.memory)
@@ -87,7 +94,7 @@ export function App() {
   const projectId = useProjects(state => state.active)
   const projects = useProjects(state => state.projects)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const draft = drafts[projectId] ?? ''
+  const draft = drafts[projectId] ?? sessionStorage.getItem(DRAFT) ?? ''
   const setDraft = (text: string) => setDrafts(current => ({ ...current, [projectId]: text }))
   useEffect(() => {
     setDrafts(current => {
@@ -448,9 +455,14 @@ export function App() {
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  function send(event: FormEvent) { event.preventDefault(); void agent() }
+  const autopilotJob = useAutopilotJob(() => { sessionStorage.removeItem(DRAFT); setDraft('') })
+  function send(event: FormEvent) {
+    event.preventDefault()
+    if (options.mode === 'Autopilot') autopilotJob.start(draft)
+    else void agent()
+  }
   const visibleRun = run && (chat.some(message => message.id === run.id) || job === 'autopilot') ? run : null
-  const panel = visibleRun || options.mode === 'Autopilot'
+  const panel = visibleRun
     ? <RunPanel run={visibleRun} busy={!!job} pause={pause} stop={() => void stopRun()} resume={resumeRun}
         storageLost={storageLost} stage={runtime.stage} settings={() => setRunSettings(true)} />
     : null
@@ -540,7 +552,7 @@ export function App() {
         composer={composer} transcript={transcript} notify={notify}
         effortModel={modelTitle(allModels(destination.prefs).find(model => model.id === target.model) ?? { id: target.model }) || 'Choose model'}
         chooseModel={target === connection ? showModels : showSettings}
-        connectionPrompt={approval?.kind === 'provider' && <section className="chat-box connect-inline" aria-label="Provider access"
+        autopilotJob={autopilotJob} connectionPrompt={approval?.kind === 'provider' && <section className="chat-box connect-inline" aria-label="Provider access"
           onKeyDown={event => { if (event.key === 'Escape') approval.resolve(false) }}>
           <div aria-live="polite">
             <strong>{approval.title}</strong>
@@ -568,6 +580,7 @@ export function App() {
           } } }) : saveAutopilot({ config: next })
           if (!saved) notify('Settings are available in this tab only.')
         }} />}
+      {autopilotJob.dialog}
       {notice && <div className="toast" role="status">{notice}</div>}
       {picker === 'enabled' && <QuickModels trigger={modelTrigger} manager={manager}
         close={() => setPicker(null)} manage={manage} configure={showSettings} />}

@@ -3,12 +3,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { IconButton } from '../components/common'
 import { useAction, useApi, useSession } from './api'
-import { Shell, useProjectList } from './Shell'
+import { Shell } from './Shell'
 
 type User = { user_id: string; email: string; role: string; status: string; projects: number; limits: Record<string, number | null>; usage: { minutes: number; tokens: number; cost_usd: number } }
 type Overview = { settings: Record<string, number | string>; invites: string[]; cost_usd: number; active_runs: number; computers: { cloud: boolean; server: boolean }; apps: { project_id: string; slug: string; url: string; status: string; owner: string }[] }
 const LIMITS: [string, string][] = [['max_projects', 'Projects'], ['max_active_runs', 'Builds at once'], ['max_published', 'Published apps'], ['monthly_minutes', 'Running minutes a month']]
-const SERVICE: [string, string][] = [['service_ceiling_usd', 'Monthly cost ceiling, USD'], ['vm_hour_usd', 'Estimated cost per computer hour, USD'], ['run_token_limit', 'AI tokens before a build pauses']]
+const SERVICE: [string, string][] = [['service_ceiling_usd', 'Monthly cost ceiling, USD'], ['vm_hour_usd', 'Estimated cost per computer hour, USD'], ['run_token_limit', 'AI tokens before a job pauses'], ['run_hours', 'Hours a job may work before it pauses']]
 
 function UserRow({ user, roles, act, busy, reload }: { user: User; roles: string[]; busy: string; act: (name: string, work: () => Promise<unknown>) => Promise<boolean>; reload: () => Promise<void> }) {
   const api = useApi()
@@ -40,7 +40,6 @@ function UserRow({ user, roles, act, busy, reload }: { user: User; roles: string
 export function Owner() {
   const { me, notify } = useSession()
   const api = useApi()
-  const projects = useProjectList()
   const { busy, act } = useAction()
   const [view, setView] = useState<Overview | null>(null)
   const [users, setUsers] = useState<{ users: User[]; roles: string[] } | null>(null)
@@ -52,7 +51,7 @@ export function Owner() {
   }, [api])
   useEffect(() => { if (me.role === 'admin') void act('load', load) }, [act, load, me.role])
   if (me.role !== 'admin') return <Navigate to="/" replace />
-  return <Shell projects={projects}><div className="st-page">
+  return <Shell><div className="st-page">
     <h1>Owner controls</h1>
     {view && <>
       {!view.computers.cloud && <p className="st-note" data-testid="owner-setup-note">Customers cannot build yet: no Freestyle key is saved. Until then, only your own projects run, on this server.</p>}

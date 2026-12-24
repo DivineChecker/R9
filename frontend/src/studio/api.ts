@@ -84,6 +84,11 @@ export function useTabKeys(api: Api, active: boolean) {
   }, [api, active])
 }
 
+export function worked(seconds: number) {
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  return minutes < 60 ? minutes + ' min' : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
 export function ago(value: string) {
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000)
   if (minutes < 1) return 'just now'

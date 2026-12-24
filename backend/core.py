@@ -33,7 +33,7 @@ INDEXES = {
 
 DEFAULTS = {
     "signup_mode": "invite", "max_projects": 3, "max_active_runs": 1, "max_published": 1,
-    "monthly_minutes": 600, "service_ceiling_usd": 50.0, "vm_hour_usd": 0.1, "run_token_limit": 4_000_000,
+    "monthly_minutes": 600, "service_ceiling_usd": 50.0, "vm_hour_usd": 0.1, "run_token_limit": 20_000_000, "run_hours": 4.0,
 }
 USER_LIMITS = ("max_projects", "max_active_runs", "max_published", "monthly_minutes")
 ACTIVE = ["planning", "running"]

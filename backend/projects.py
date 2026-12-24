@@ -1,10 +1,12 @@
 import asyncio
+import base64
 import csv
 import io
 import json
 import os
 import re
 import secrets
+import tarfile
 import tempfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
@@ -14,7 +16,7 @@ from pypdf import PdfReader
 from starlette.concurrency import run_in_threadpool
 
 import publishing
-from agent import app_env, clip, emit, interrupt, launch, launch_app, open_project, save_version, show_preview
+from agent import BINARY, app_env, clip, emit, interrupt, launch, launch_app, open_project, save_version, show_preview
 from core import ACTIVE, db, limits_for, load_file, month, new_id, now, save_file, seal, service_cost
 from members import active_member
 from sandbox import SandboxError, cloud_ready, local_ready, q, safe_path, sandbox_for
@@ -144,6 +146,7 @@ class Message(BaseModel):
     text: str = Field(min_length=1, max_length=30000)
     mode: str = Field("build", pattern="^(build|ask)$")
     file_ids: list[str] = Field(default_factory=list, max_length=10)
+    auto: bool = True
 
 
 async def content_of(project: dict, body: Message, run_id: str):
@@ -205,9 +208,9 @@ async def send(body: Message, project: dict = Depends(owned)):
     run_id = new_id()
     content = await content_of(project, body, run_id)
     await emit(pid, "user", body.text, run_id=run_id)
-    await db.runs.insert_one({"id": run_id, "project_id": pid, "user_id": member["user_id"], "kind": body.mode, "phase": phase, "status": "planning" if planned else "running",
+    await db.runs.insert_one({"id": run_id, "project_id": pid, "user_id": member["user_id"], "kind": body.mode, "auto": body.auto and body.mode == "build", "phase": phase, "status": "planning" if planned else "running",
                               "prompt": body.text[:300], "stage": "", "partial": "", "reason": "", "plan": None, "summary": "", "problems": [], "checks": [], "failures": {},
-                              "inbox": [content], "seconds": 0.0, "tokens": 0, "steps": 0, "token_limit": limits["run_token_limit"], "created_at": now(), "ended_at": None})
+                              "inbox": [content], "seconds": 0.0, "tokens": 0, "steps": 0, "token_limit": limits["run_token_limit"], "seconds_limit": limits["run_hours"] * 3600, "created_at": now(), "ended_at": None})
     launch(run_id)
     return {"run_id": run_id}
 
@@ -288,6 +291,29 @@ async def stored_file(file_id: str, project: dict = Depends(owned)):
 async def code_list(project: dict = Depends(owned)):
     box = await awake(project)
     return {"files": (await box.sh("git ls-files -co --exclude-standard | sort | head -3000")).splitlines()}
+
+
+@router.get("/{project_id}/code/export")
+async def code_export(project: dict = Depends(owned)):
+    """All files in the format of the browser workspace."""
+    box = await awake(project)
+    await box.sh("git add -A && git archive --format=tar -o ../.rev9/export.tar $(git write-tree)")
+    files, size = {}, 0
+    with tarfile.open(fileobj=io.BytesIO(await box.read(".rev9/export.tar"))) as archive:
+        for item in archive:
+            if not item.isfile():
+                continue
+            size += item.size
+            if len(files) >= 500 or size > 8 * 1024 * 1024:
+                raise HTTPException(413, "This project is too large for the browser editor. Download the ZIP instead.")
+            data = archive.extractfile(item).read()
+            try:
+                files[item.name] = data.decode()
+                if "\0" in files[item.name]:
+                    raise ValueError
+            except ValueError:
+                files[item.name] = BINARY + base64.b64encode(data).decode()
+    return {"files": files}
 
 
 @router.get("/{project_id}/code/file")

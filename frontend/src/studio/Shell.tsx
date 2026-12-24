@@ -1,8 +1,7 @@
 import { UserButton } from '@clerk/react'
-import { FolderClock, Menu, Plus, Settings2, ShieldCheck, X } from 'lucide-react'
+import { Bot, Settings, ShieldCheck } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
-import { RevMark } from '../components/common'
+import { Link, useLocation } from 'react-router-dom'
 import { useApi, useSession, type Project } from './api'
 
 const LABELS: Record<string, string> = { planning: 'Planning', running: 'Building', waiting_user: 'Needs you', awaiting_approval: 'Plan ready', paused: 'Paused' }
@@ -22,26 +21,25 @@ export function useProjectList() {
   return projects
 }
 
-export function Shell({ children, projects }: { children: ReactNode; projects: Project[] | null }) {
-  const { me } = useSession()
-  const [open, setOpen] = useState(false)
+export const Shell = ({ children }: { children: ReactNode }) => <div className="st-main">{children}</div>
+
+export function JobList({ open }: { open: (id: string) => void }) {
+  const jobs = useProjectList()
   const place = useLocation().pathname
-  useEffect(() => setOpen(false), [place])
-  return <div className="st-shell">
-    <button className="icon-button st-menu" aria-label={open ? 'Close menu' : 'Open menu'} data-testid="menu-toggle-button" onClick={() => setOpen(!open)}>{open ? <X size={20} /> : <Menu size={20} />}</button>
-    <nav className={'st-side' + (open ? ' open' : '')} aria-label="Main">
-      <Link to="/" className="st-brand" data-testid="brand-home-link"><RevMark /> Rev9 Studio</Link>
-      <Link to="/" className="st-new" data-testid="new-app-link"><Plus size={17} /> New app</Link>
-      <div className="st-projects">
-        {projects?.map(p => <NavLink key={p.id} to={'/p/' + p.id} data-testid={'project-link-' + p.id}>
-          <span>{p.name}</span>{(runLabel(p.run_status) ?? (p.live_url && 'Online')) && <small className={'st-tag ' + (p.run_status ?? 'live')}>{runLabel(p.run_status) ?? 'Online'}</small>}
-        </NavLink>)}
-      </div>
-      <NavLink to="/classic" data-testid="classic-link"><FolderClock size={17} /> Classic workspace</NavLink>
-      <NavLink to="/settings" data-testid="settings-link"><Settings2 size={17} /> Settings</NavLink>
-      {me.role === 'admin' && <NavLink to="/owner" data-testid="owner-link"><ShieldCheck size={17} /> Owner controls</NavLink>}
-      <div className="st-user"><UserButton /><span>{me.email}</span></div>
-    </nav>
-    <main className="st-main">{children}</main>
-  </div>
+  if (!jobs?.length) return null
+  return <><div className="chat-section-title"><button type="button">Autopilot jobs</button></div>
+    <div className="thread-list st-jobs">{jobs.map(p => <div className="listing-row" key={p.id}>
+      <button type="button" className="listing-main" title={p.name} aria-current={place.startsWith('/p/' + p.id)} data-testid={'job-link-' + p.id} onClick={() => open(p.id)}><Bot size={16} /><span>{p.name}</span></button>
+      {(runLabel(p.run_status) ?? (p.live_url && 'Online')) && <small className={'st-tag ' + (p.run_status ?? 'live')}>{runLabel(p.run_status) ?? 'Online'}</small>}
+    </div>)}</div></>
+}
+
+export function RailLinks() {
+  const { me } = useSession()
+  const place = useLocation().pathname
+  return <>
+    {me.role === 'admin' && <Link className={'icon-button' + (place === '/owner' ? ' rail-selected' : '')} to="/owner" title="Owner controls" aria-label="Owner controls" data-testid="owner-link"><ShieldCheck size={20} /></Link>}
+    <Link className={'icon-button' + (place === '/settings' ? ' rail-selected' : '')} to="/settings" title="Settings" aria-label="Settings" data-testid="settings-link"><Settings size={20} /></Link>
+    <span title={me.email}><UserButton /></span>
+  </>
 }

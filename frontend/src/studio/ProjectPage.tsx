@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ACTIVE, messageOf, useApi, useSession, type ProjectState } from './api'
 import { Chat } from './Chat'
-import { Shell, useProjectList } from './Shell'
+import { Shell } from './Shell'
 import { Workspace } from './Workspace'
 
 export type ProjectContext = { state: ProjectState; reload: () => Promise<void> }
@@ -39,11 +39,10 @@ export function ProjectPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { notify } = useSession()
-  const projects = useProjectList()
   const { state, error, reload } = useProjectState(id)
   const [side, setSide] = useState<'chat' | 'app'>('chat')
   useEffect(() => { if (error === 'Project not found') { notify(error); navigate('/', { replace: true }) } }, [error, navigate, notify])
-  return <Shell projects={projects}>
+  return <Shell>
     {!state ? <p className="st-center" role="status">{error || 'Opening the project'}</p> : <div className="st-project" data-side={side}>
       <div className="st-sides st-switch" role="group" aria-label="View">
         <button aria-pressed={side === 'chat'} data-testid="show-chat-button" onClick={() => setSide('chat')}>Chat</button>

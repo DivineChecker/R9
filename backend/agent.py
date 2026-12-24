@@ -18,10 +18,16 @@ from web import WebError, read_page, search
 log = logging.getLogger("rev9.agent")
 TASKS: dict[str, asyncio.Task] = {}
 CONTROL: dict[str, tuple[str, str]] = {}
-STEP_LIMIT = 150
+STEP_LIMIT = 5000
 SAME_FAILURE_LIMIT = 4
+OUTAGE_WAITS = (30, 60, 120, 300, 600, 900)
+BACKUP_SECONDS = 1200
 OUTPUT_LIMIT = 12000
 HISTORY_LIMIT = 260_000
+
+
+# The browser workspace stores binary files as text behind this tag.
+BINARY = "\0rev9-binary-v1:"
 
 
 class Halt(Exception):
@@ -68,7 +74,7 @@ async def launch_app(box, name: str, port: int, env: dict, folder: str = "worksp
     output = ""
     for step in ("install", "build") if build else ():
         if config[step]:
-            code, out = await box.exec(config[step], 280, env={**env, "DATA_DIR": f"{box.home}/data"}, cwd=folder)
+            code, out = await box.run_long(config[step], 40, {**env, "DATA_DIR": f"{box.home}/data"}, folder)
             output += f"$ {config[step]}\n{clip(out, 3000)}\n"
             if code:
                 raise SandboxError(f"{output}\nThe {step} step failed with code {code}.")
@@ -90,7 +96,8 @@ async def open_project(project: dict):
         elif project.get("seed_id"):
             record = await db.files.find_one({"id": project["seed_id"]})
             for path, text in json.loads(await load_file(record)).items():
-                await box.write("workspace/" + safe_path(path), text.encode())
+                data = base64.b64decode(text[len(BINARY):]) if text.startswith(BINARY) else text.encode()
+                await box.write("workspace/" + safe_path(path), data)
         await box.sh("touch .rev9/filled", cwd="")
     return box
 
@@ -132,6 +139,8 @@ class Run:
         self.secrets: list[str] = []
         self.mark = time.monotonic()
         self.partial_at = 0.0
+        self.advice = ""
+        self.saved_at = time.monotonic()
 
     async def update(self, **fields):
         self.run.update(fields)
@@ -170,6 +179,39 @@ class Run:
                         for c in m["tool_calls"] if c["id"] not in answered]
         self.messages = out
 
+    def size(self) -> int:
+        return sum(len(json.dumps(m)) for m in self.messages)
+
+    async def ask_model(self, messages: list[dict], tools: list[dict]) -> dict:
+        """Waits through provider outages instead of giving up on hours of work."""
+        waits = OUTAGE_WAITS if self.run.get("auto") else ()
+        for wait in (*waits, None):
+            try:
+                return await complete(self.member["user_id"], self.system(), messages, tools, self.on_text)
+            except ModelError as error:
+                if not error.retry or wait is None:
+                    raise
+                await self.update(stage="Waiting for the AI provider", partial="")
+                await emit(self.pid, "warn", f"{error} Trying again in {round(wait / 60) or 1} min.", run_id=self.id)
+                await asyncio.sleep(wait)
+                self.mark += wait
+
+    async def condense(self):
+        """Replace the older conversation with the agent's own handover and keep the latest steps."""
+        await self.update(stage="Organizing its notes")
+        cut = max(len(self.messages) - 16, 0)
+        while cut and self.messages[cut]["role"] != "assistant":
+            cut -= 1
+        if not cut:
+            return
+        reply = await self.ask_model([*self.messages[:cut], {"role": "user", "content": prompts.SUMMARY}], [])
+        await self.meter(reply["tokens"])
+        asked = [e["text"][:4000] async for e in db.events.find({"project_id": self.pid, "type": "user"}, {"text": 1}).sort("seq", 1).limit(40)]
+        note = "[Automatic] Earlier conversation, condensed.\n\nThe user's messages in order:\n- " + "\n- ".join(asked)[-20000:] + "\n\nYour handover:\n" + self.redact(reply["text"])
+        self.messages = [{"role": "user", "content": note}, *self.messages[cut:]]
+        await self.save_history()
+        await emit(self.pid, "step", "Condensed its notes to keep going", run_id=self.id)
+
     def compact(self):
         size = sum(len(json.dumps(m)) for m in self.messages)
         for m in self.messages[:-24]:
@@ -188,6 +230,8 @@ class Run:
     def system(self) -> str:
         memory = self.member.get("memory") or {}
         text = prompts.BASE + {"planning": prompts.PLAN, "ask": prompts.CHAT}.get("ask" if self.run["kind"] == "ask" else self.run["status"], prompts.BUILD)
+        if self.run.get("auto"):
+            text += prompts.AUTO
         if self.run["kind"] == "build" and self.project["driver"] == "local":
             text += prompts.LOCAL_NOTE
         if memory.get("enabled") and memory.get("items"):
@@ -198,9 +242,11 @@ class Run:
         return text
 
     async def think(self, tools: list[dict]) -> dict:
-        if sum(len(json.dumps(m)) for m in self.messages) > HISTORY_LIMIT:
+        if self.size() > HISTORY_LIMIT:
             self.compact()
-        reply = await complete(self.member["user_id"], self.system(), self.messages, tools, self.on_text)
+            if self.size() > HISTORY_LIMIT * 0.75:
+                await self.condense()
+        reply = await self.ask_model(self.messages, tools)
         message = {"role": "assistant", "content": self.redact(reply["text"])}
         if reply["calls"]:
             message["tool_calls"] = [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["args"])}} for c in reply["calls"]]
@@ -228,10 +274,13 @@ class Run:
         failures = self.run.get("failures") or {}
         failures[kind] = failures.get(kind, 0) + 1
         await self.update(failures=failures)
-        if failures[kind] >= SAME_FAILURE_LIMIT:
+        if self.run.get("auto") and failures[kind] == SAME_FAILURE_LIMIT:
+            self.advice = "[Automatic] The same problem has come back 4 times. Stop repeating the fix. Find the cause with small experiments or documentation, then take a clearly different approach."
+            return
+        if failures[kind] >= SAME_FAILURE_LIMIT * (2 if self.run.get("auto") else 1):
             await self.update(failures={})
             last = error.strip().splitlines()[-1][:300] if error.strip() else "no details"
-            raise Halt("waiting_user", f"The same problem came back {SAME_FAILURE_LIMIT} times: {last}. How should I continue?")
+            raise Halt("waiting_user", f"The same problem came back {failures[kind]} times: {last}. How should I continue?")
 
     async def use(self, call: dict):
         name, args = call["name"], call["args"]
@@ -252,7 +301,7 @@ class Run:
 
     def label(self, name: str, args: dict) -> str:
         return {"run_command": args.get("purpose", "Running a command"), "write_file": f"Writing {args.get('path')}", "edit_file": f"Editing {args.get('path')}",
-                "read_file": f"Reading {args.get('path')}", "start_app": "Starting the app", "read_logs": "Reading the app's logs",
+                "read_file": f"Reading {args.get('path')}", "run_long_command": args.get("purpose", "Running a long command"), "start_app": "Starting the app", "read_logs": "Reading the app's logs",
                 "web_search": f"Searching the web for {str(args.get('query'))[:90]}", "read_page": f"Reading {urlsplit(str(args.get('url'))).netloc or 'a page'}",
                 "browser_test": f"Testing {args.get('name')} on {args.get('viewport')}"}.get(name, name)
 
@@ -263,6 +312,13 @@ class Run:
     async def tool_run_command(self, call, args):
         await self.step("run_command", args, "$ " + args["command"])
         code, out = await self.box.exec(args["command"], max(5, min(int(args.get("timeout") or 120), 280)))
+        if code:
+            raise SandboxError(f"Exit code {code}\n{clip(out)}")
+        return out or "(no output)"
+
+    async def tool_run_long_command(self, call, args):
+        await self.step("run_long_command", args, "$ " + args["command"])
+        code, out = await self.box.run_long(args["command"], max(1, min(int(args["minutes"]), 60)))
         if code:
             raise SandboxError(f"Exit code {code}\n{clip(out)}")
         return out or "(no output)"
@@ -412,6 +468,7 @@ class Run:
                     await self.box.write("uploads/" + f["safe_name"], await load_file(f))
         quiet = 0
         first = self.run["steps"]
+        limit = self.run.get("seconds_limit") or 4 * 3600
         budget = self.run["token_limit"]
         while True:
             await self.take_inbox()
@@ -420,15 +477,22 @@ class Run:
             if self.run["tokens"] >= budget:
                 await self.update(token_limit=self.run["tokens"] + (await limits_for(self.member))["run_token_limit"])
                 raise Halt("paused", "This run reached its AI usage limit. Continue to allow the same amount again.")
+            if self.run["seconds"] >= limit:
+                hours = (await limits_for(self.member))["run_hours"]
+                await self.update(seconds_limit=self.run["seconds"] + hours * 3600)
+                raise Halt("paused", f"This job has worked for {self.run['seconds'] / 3600:.1f} hours. Everything so far is saved. Continue to give it {hours:g} more.")
+            if self.box and time.monotonic() - self.saved_at > BACKUP_SECONDS:
+                self.saved_at = time.monotonic()
+                await save_version(self.project, self.box, "Work in progress", "unfinished", self.id)
             await self.update(stage="Planning" if planning else "Thinking")
             reply = await self.think(prompts.PLAN_TOOLS if planning else prompts.BUILD_TOOLS)
             if not reply["calls"]:
-                if planning:
+                if planning and not self.run.get("auto"):
                     raise Halt("waiting_user", "")
                 quiet += 1
                 if quiet > 2:
                     raise Halt("incomplete", summary="The agent stopped without confirming the result.", problems=["The result was not confirmed by tests."])
-                self.messages.append({"role": "user", "content": "[Automatic] Keep going with the tools. Call finish when the work is complete or cannot be completed."})
+                self.messages.append({"role": "user", "content": "[Automatic] Keep going with the tools. " + ("Call propose_plan now." if planning else "") + " Call finish when the work is complete or cannot be completed."})
                 continue
             quiet = 0
             for call in reply["calls"]:
@@ -436,6 +500,10 @@ class Run:
             if self.pictures:
                 self.messages.append({"role": "user", "content": [{"type": "text", "text": "[Automatic] Screenshots from the browser tests above. Check the layout."}, *self.pictures]})
                 self.pictures = []
+                await self.save_history()
+            if self.advice:
+                self.messages.append({"role": "user", "content": self.advice})
+                self.advice = ""
                 await self.save_history()
             await self.meter()
 
@@ -465,7 +533,15 @@ async def execute(run_id: str):
     member = await db.users.find_one({"user_id": run["user_id"]}, {"_id": 0})
     job = Run(run, project, member)
     try:
-        await job.work()
+        try:
+            await job.work()
+        except Halt as halt:
+            if halt.status != "awaiting_approval" or not run.get("auto"):
+                raise
+            await job.update(status="running", phase="building", **halt.fields)
+            await emit(job.pid, "assistant", "**{title}**\n\n{summary}\n\n".format(**halt.fields["plan"]) + "\n".join(f"{i}. {s}" for i, s in enumerate(halt.fields["plan"]["steps"], 1)), run_id=run_id)
+            await db.runs.update_one({"id": run_id}, {"$push": {"inbox": "[Automatic] The plan is accepted. Build all of it now."}})
+            await job.work()
     except Halt as halt:
         await job.close(halt)
     except asyncio.CancelledError:

@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Modal } from '../components/common'
+import { emptyWorkspace } from '../store/projectTypes'
+import type { FilesMap } from '../store/types'
+import { changeProject } from '../store/workspaceStorage'
 import { useAction, useApi, useSession } from './api'
 import type { ProjectContext } from './ProjectPage'
 
@@ -26,6 +29,14 @@ export function AppSettings({ state, reload }: ProjectContext) {
         <label className="form-label">Value<input type="password" autoComplete="off" data-testid="secret-value-input" value={secret.value} onChange={event => setSecret({ ...secret, value: event.target.value })} /></label>
         <button className="secondary-button" data-testid="save-secret-button" disabled={!!busy || !/^[A-Z][A-Z0-9_]+$/.test(secret.name) || !secret.value}>Add setting</button></form></section>
     <section><h2>Take the code with you</h2>
+      <p>Edit it here by hand or with Code mode. This makes a separate copy in your browser; the job keeps its own.</p>
+      <button className="secondary-button" data-testid="open-in-editor-button" disabled={!!busy} onClick={() => void act('copy', async () => {
+        const { files } = await api.get<{ files: FilesMap }>(base + '/code/export')
+        const paths = Object.keys(files)
+        const folders = [...new Set(paths.flatMap(p => p.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))))]
+        await changeProject({ kind: 'create', name: project.name.slice(0, 60), workspace: { ...emptyWorkspace, files, folders, active: paths[0] ?? '' } })
+        navigate('/')
+      })}>Copy to my workspace</button>
       <button className="secondary-button" data-testid="download-code-button" disabled={!!busy} onClick={() => void act('zip', async () => { const url = URL.createObjectURL(await api.blob(base + '/download')); const a = document.createElement('a'); a.href = url; a.download = project.name + '.zip'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000) })}>Download ZIP</button>
       <h3>Push to GitHub</h3><p>Sends the latest version to a branch of an existing repository. The token is used once and not saved.</p>
       <form className="st-grid" onSubmit={event => { event.preventDefault(); void act('git', async () => { setPushed((await api.send<{ url: string }>('POST', base + '/github', git)).url); setGit({ ...git, token: '' }) }) }}>

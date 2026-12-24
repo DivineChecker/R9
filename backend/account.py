@@ -247,6 +247,7 @@ class Settings(BaseModel):
     service_ceiling_usd: float = Field(ge=0)
     vm_hour_usd: float = Field(ge=0, le=100)
     run_token_limit: int = Field(ge=50_000)
+    run_hours: float = Field(gt=0, le=72)
 
 
 @router.put("/admin/settings")

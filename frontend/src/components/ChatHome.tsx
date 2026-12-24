@@ -43,6 +43,9 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { chatTitle, MAX_CHAT_PROMPT, MAX_CHAT_TITLE } from '../chat/threads'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { JobList, RailLinks } from '../studio/Shell'
+import type { useAutopilotJob } from '../studio/useAutopilotJob'
 import { EffortPicker } from './EffortPicker'
 import { detailInstructions } from '../agent/prompts'
 import type { ChatOptions } from '../agent/types'
@@ -66,10 +69,10 @@ const GitHubImportDialog = lazy(() => import('./GitHubImportDialog').then(module
 const GitHubPushDialog = lazy(() => import('./GitHubPushDialog').then(module => ({ default: module.GitHubPushDialog })))
 
 const modes = [
-  { title: 'Code', icon: Terminal, info: 'Edit files and run code' },
+  { title: 'Autopilot', icon: Bot, info: 'Works alone for hours, even with this tab closed' },
+  { title: 'Code', icon: Terminal, info: 'Edit files and run code in this tab' },
   { title: 'Ask', icon: MessageCircle, info: 'Get a read-only answer' },
   { title: 'Plan', icon: ListChecks, info: 'Outline steps before editing' },
-  { title: 'Autopilot', icon: Bot, info: 'Plan, edit and verify a goal' },
 ] as const
 
 const shortcuts = [
@@ -79,8 +82,8 @@ const shortcuts = [
   { title: 'Plan a feature', icon: ListChecks, mode: 'Plan', draft: 'Create an implementation plan for this feature: ' },
 ] as const
 
-export function ChatHome({ profile, options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
-  profile: Profile; options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
+export function ChatHome({ autopilotJob, profile, options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
+  autopilotJob: ReturnType<typeof useAutopilotJob>; profile: Profile; options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
   setDraft: (value: string) => void; send: (event: FormEvent) => void; compact: () => void; stop: () => void; job: string
   showSettings: () => void; composer: RefObject<HTMLTextAreaElement | null>
   connectionPrompt: ReactNode; openWebSettings: () => void
@@ -88,6 +91,10 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
   transcript: ReactNode; notify: (message: string) => void
 }) {
   const download = useDownloads()
+  const navigate = useNavigate()
+  const away = useLocation().pathname !== '/'
+  const auto = options.mode === 'Autopilot'
+  const jobFiles = useRef<HTMLInputElement>(null)
   const access = useAccess()
   const { chat, summarized, threads, files, titles, github } = useWorkspace()
   const { chatEpoch, log, terminal: output } = useRuntime()
@@ -176,12 +183,14 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
     requestAnimationFrame(() => trigger.current?.focus())
   }
   function showChat() {
+    navigate('/')
     setWorkspaceOpen(false)
     if (window.innerWidth <= 800) setSidebar(false)
     requestAnimationFrame(() => composer.current?.focus())
   }
   function showFile(path: string) {
     if (!own(files, path)) return
+    navigate('/')
     if (binary(files[path])) {
       useWorkspace.setState({ active: path })
       setBinaryPath(path)
@@ -290,8 +299,9 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
       {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
       {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
     </div>}
-    <textarea ref={composer} aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
-      placeholder={options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
+    {auto && !!autopilotJob.uploads.length && <div className="st-files">{autopilotJob.uploads.map((file, i) => <span key={i}>{file.name}<button type="button" aria-label={'Remove ' + file.name} onClick={() => autopilotJob.setUploads(autopilotJob.uploads.filter((_, n) => n !== i))}><X size={13} /></button></span>)}</div>}
+    <textarea ref={composer} data-testid="goal-input" aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
+      placeholder={auto ? 'Describe the goal. Autopilot plans, builds, tests and fixes it on its own.' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
@@ -320,26 +330,28 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
               setPopup(null); setWorkspaceTab('terminal'); setTerminalView(view); setWorkspaceOpen(true)
               if (window.innerWidth <= 800) setSidebar(false)
             }}>{view === 'shell' ? <><Server size={16} />{account && account !== 'owner' ? 'Open Linux terminal' : 'Connect SSH server'}</> : <><Globe size={16} />Connect browser tab</>}</button>)}
+            {auto && <button type="button" onClick={() => { setPopup(null); jobFiles.current?.click() }}><Upload size={16} />Attach images, PDFs or spreadsheets</button>}
             <button type="button" onClick={() => { setFileFilter(''); setSelected([]); setPopup('files') }}><Paperclip size={16} />Attach workspace files</button>
             <button type="button" disabled={Boolean(job)} onClick={() => { setPopup(null); setImportOpen('files') }}><Upload size={16} />Import files, folders or ZIP</button>
           </div>}
         </div>
+        <input ref={jobFiles} type="file" multiple hidden data-testid="goal-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.xlsx,.csv,.txt,.md,.json" onChange={event => { autopilotJob.setUploads([...autopilotJob.uploads, ...event.target.files ?? []].slice(0, 10)); event.target.value = '' }} />
         <div className="mode-anchor">
-          <button className="mode-button" type="button" onClick={() => setPopup(popup === 'mode' ? null : 'mode')} aria-expanded={popup === 'mode'} disabled={Boolean(job) || !!pausedThread}><mode.icon size={17} />{options.mode}<ChevronDown size={13} /></button>
+          <button data-testid="mode-button" className="mode-button" type="button" onClick={() => setPopup(popup === 'mode' ? null : 'mode')} aria-expanded={popup === 'mode'} disabled={Boolean(job) || !!pausedThread}><mode.icon size={17} />{options.mode}<ChevronDown size={13} /></button>
           {popup === 'mode' && <div className="mode-list">{modes.map(choice => <button type="button" key={choice.title} onClick={() => { setOptions({ ...options, mode: choice.title }); setPopup(null) }}>
             <choice.icon size={18} /><span>{choice.title}<small>{choice.info}</small></span>{options.mode === choice.title && <Check size={15} />}
-          </button>)}<button type="button" onClick={() => { setPopup(null); openLimits() }}><Settings size={17} />Run limits</button></div>}
+          </button>)}{!auto && <button type="button" onClick={() => { setPopup(null); openLimits() }}><Settings size={17} />Run limits</button>}</div>}
         </div>
-        <EffortPicker value={options.effort} model={effortModel} chooseModel={chooseModel}
-          disabled={Boolean(job) || !!pausedThread} change={effort => setOptions({ ...options, effort })} />
+        {!auto && <EffortPicker value={options.effort} model={effortModel} chooseModel={chooseModel}
+          disabled={Boolean(job) || !!pausedThread} change={effort => setOptions({ ...options, effort })} />}
       </div>
       <div className="chat-controls-end">
-        {selector}
+        {!auto && <>{selector}
         <span className="control-divider" />
-        <IconButton title="Response preferences" onClick={() => setPopup('preferences')}><SlidersHorizontal size={17} /></IconButton>
+        <IconButton title="Response preferences" onClick={() => setPopup('preferences')}><SlidersHorizontal size={17} /></IconButton></>}
         {job === 'agent' || job === 'compact'
           ? <button type="button" className="chat-submit" aria-label="Stop agent" onClick={stop}><Square size={14} fill="currentColor" /></button>
-          : <button className="chat-submit" type="submit" disabled={!draft.trim() || Boolean(job) || !!pausedThread || testing} aria-label="Send message" title="Send message"><ArrowUp size={19} strokeWidth={2.1} /></button>}
+          : <button className="chat-submit" type="submit" data-testid="goal-send-button" disabled={!draft.trim() || (auto && (autopilotJob.busy || !autopilotJob.ready)) || Boolean(job) || !!pausedThread || testing} aria-label="Send message" title="Send message"><ArrowUp size={19} strokeWidth={2.1} /></button>}
       </div>
     </div>
   </form>
@@ -347,19 +359,20 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
     <nav className="chat-rail" aria-label="Studio navigation">
       <IconButton title="Toggle sidebar" onClick={() => setSidebar(!sidebar)}><PanelLeft size={20} /></IconButton>
       <IconButton title="New chat" onClick={() => chooseChat()} disabled={Boolean(job)}><SquarePen size={20} /></IconButton>
-      <IconButton title="Chats" className={workspaceOpen ? '' : 'rail-selected'} onClick={() => { showChat(); setSidebar(true); setChatsOpen(true); setSearch(null) }}><MessagesSquare size={21} /></IconButton>
+      <IconButton title="Chats" className={workspaceOpen || away ? '' : 'rail-selected'} onClick={() => { showChat(); setSidebar(true); setChatsOpen(true); setSearch(null) }}><MessagesSquare size={21} /></IconButton>
       <IconButton title="Project files" onClick={() => { setSidebar(true); setProjectsOpen(true) }}><FolderCode size={21} /></IconButton>
       <IconButton title="Skills" disabled={Boolean(job)} onClick={() => setPopup('skills')}><BookOpen size={20} /></IconButton>
       <IconButton title="Agent activity" onClick={() => setPopup('activity')}><Activity size={20} /></IconButton>
       <div className="rail-spacer" />
-      <IconButton title="Connection settings" onClick={showSettings}><Settings size={20} /></IconButton>
-      <button type="button" className="rail-avatar" aria-label="Rev9 Studio settings" onClick={showSettings}>R9</button>
+      <IconButton title="Chat model connections" onClick={showSettings}><SlidersHorizontal size={20} /></IconButton>
+      <RailLinks />
     </nav>
     {sidebar && <>
       <button type="button" className="drawer-scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />
       <aside className="chat-sidebar" aria-label="Projects and chats">
         <button type="button" className="project-switcher" aria-label={'Manage projects · ' + (project?.name ?? 'Workspace')}
           aria-haspopup="dialog" onClick={() => setProjectsDialog(true)}><FolderCode size={17} /><bdi>{project?.name ?? 'Workspace'}</bdi><ChevronDown size={15} /></button>
+        <JobList open={id => { navigate('/p/' + id); if (window.innerWidth <= 800) setSidebar(false) }} />
         <div className="chat-section-title">
           <button type="button" aria-expanded={projectsOpen} onClick={() => setProjectsOpen(!projectsOpen)}>Files{projectsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
           <div className="project-actions">
@@ -410,7 +423,8 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
         </>}
       </aside>
     </>}
-    <div className="studio-main">
+    {away && <div className="st-pane"><Outlet /></div>}
+    <div className="studio-main" style={away ? { display: 'none' } : undefined}>
       <header className="chat-head">
         <span className="home-brand"><RevMark />Rev9 <b>Studio</b></span>
         <button ref={trigger} type="button" className="workspace-toggle" aria-expanded={workspaceOpen} aria-controls="workspace-panel"
@@ -427,6 +441,7 @@ export function ChatHome({ profile, options, setOptions, selector, effortModel, 
         <div className="home-intro">
           <h1><RevMark />What are we building?</h1>
           {input}
+          {auto && !autopilotJob.ready && <p className="st-note" data-testid="no-computers-note">Autopilot is off until the service owner connects cloud computers. The other modes work in this tab.</p>}
           <div className="task-starters">{shortcuts.map(item => <button type="button" key={item.title}
             onClick={() => { setOptions({ ...options, mode: item.mode }); setDraft(item.draft); composer.current?.focus() }}>
             <item.icon size={16} />{item.title}

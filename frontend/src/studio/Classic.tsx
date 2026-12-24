@@ -1,11 +1,7 @@
-import { ArrowLeft } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import { App } from '../components/App'
 import { WorkspaceBoot } from '../components/WorkspaceStorage'
 
+/** The one workspace. Other pages render inside it, so a chat keeps running while they are open. */
 export default function Classic() {
-  return <div className="st-classic">
-    <div className="st-classic-bar"><Link to="/" data-testid="classic-back-link"><ArrowLeft size={14} /> Rev9 Studio</Link><span>Classic workspace. Files here stay in this browser.</span></div>
-    <div className="st-classic-body"><WorkspaceBoot><App /></WorkspaceBoot></div>
-  </div>
+  return <div className="st-classic"><WorkspaceBoot><App /></WorkspaceBoot></div>
 }

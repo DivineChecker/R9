@@ -4,14 +4,22 @@ import { Link, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { RevMark } from '../components/common'
 import { messageOf, SessionContext, useApi, useTabKeys, type Me } from './api'
 import { Gate } from './Gate'
-import { Home } from './Home'
 import { Landing } from './Landing'
 import { Owner } from './Owner'
 import { ProjectPage } from './ProjectPage'
 import { PrivateReplay, PublicReplay } from './ReplayPages'
 import { Settings } from './Settings'
 
-const Classic = lazy(() => import('./Classic'))
+// A dropped download or an update to the site must not leave a blank page: reload once, then show the reason.
+const Classic = lazy(() => import('./Classic').then(module => { sessionStorage.removeItem('reloaded'); return module }, async () => {
+  if (!sessionStorage.getItem('reloaded')) {
+    sessionStorage.setItem('reloaded', '1')
+    location.reload()
+    return new Promise<never>(() => undefined)
+  }
+  sessionStorage.removeItem('reloaded')
+  return { default: () => <div className="st-center"><p>The workspace could not be loaded. Check your connection.</p><button className="secondary-button" onClick={() => location.reload()}>Try again</button></div> }
+}))
 
 function SessionLayout() {
   const api = useApi()
@@ -51,12 +59,13 @@ export function StudioRoutes() {
     <Route path="/sign-up/*" element={<AuthPage><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthPage>} />
     <Route path="/replay/:slug" element={<PublicReplay />} />
     <Route element={<><Show when="signed-in"><SessionLayout /></Show><Show when="signed-out"><SignedOut /></Show></>}>
-      <Route path="/" element={<Home />} />
+      <Route element={<Suspense fallback={<p className="st-center">Opening your workspace</p>}><Classic /></Suspense>}>
+      <Route path="/" element={null} />
       <Route path="/p/:id" element={<ProjectPage />} />
       <Route path="/p/:id/replay/:runId" element={<PrivateReplay />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/owner" element={<Owner />} />
-      <Route path="/classic" element={<Suspense fallback={<p className="st-center">Opening the classic workspace</p>}><Classic /></Suspense>} />
+      </Route>
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>

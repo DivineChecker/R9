@@ -25,7 +25,7 @@ function MemoryEditor() {
 export function Settings() {
   const { me } = useSession()
   const projects = useProjectList()
-  return <Shell projects={projects}><div className="st-page">
+  return <Shell><div className="st-page">
     <h1>Settings</h1>
     <section><h2>AI connections</h2><ConnectionList /></section>
     <section><h2>Web search</h2><SearchSettings /></section>
