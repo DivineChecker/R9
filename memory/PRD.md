@@ -15,10 +15,16 @@
 - Owner page: customers, limits, suspension, cost estimate and ceiling, published apps.
 - R9 classic workspace kept at /classic; copy its browser projects into an account.
 
+### Second round (Dec 2026)
+- Agent web search and page reading while planning and building (`web.py`): Tavily key, or the customer's Anthropic/OpenAI connection, or the owner's built-in one. Private addresses blocked. OpenAI, Anthropic-direct and Tavily paths are checked only with stand-in replies.
+- Build replay (`replays.py`, `ReplayPlayer.tsx`): every build that ends as done; shared by link, can be unshared.
+- `finish` has `notes`, so caveats no longer mark a working build as unfinished.
+- VPS installer (`install.sh`, `deploy/`): Docker Compose with MongoDB, API and Caddy. Rehearsed without Docker; container images have never been built.
+
 ## Remaining
 **P0:** Freestyle key and first live cloud build and publish; owner's terms and privacy policy before open sign-up.
-**P1:** VPS installer for this version (Python, MongoDB, storage, sign-in off Emergent); published-app cost in the estimate; web search and document creation inside the new studio (today in /classic).
+**P1:** first real VPS install; automatic backups on the VPS; published-app cost in the estimate; document creation inside the new studio (today in /classic).
 **P2 (plan Phase 2 and 3):** custom domains, paid plans and credits, image and voice generation, two-way GitHub sync, ready-made connections, teams, parallel agents, scheduled tasks, mobile builds, model scoreboard.
 
 ## Next tasks
-1. Save FREESTYLE_API_KEY, run a customer build end to end. 2. VPS installer. 3. Web search tool for the agent.
+1. Save FREESTYLE_API_KEY, run a customer build end to end. 2. First real VPS install. 3. VPS backups.

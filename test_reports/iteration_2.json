@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the three new features in Rev9 Studio (Agent Web Search, Build Replay, VPS Installer brief). 10/10 new backend tests pass + 3/3 existing unit tests + previous iteration 1 suite still green. Frontend: watch-replay-link opens player (autoplay+pause/next/previous/keyboard arrows work); share dialog creates /replay/<slug> link and re-share after unshare gives a new slug; public page loads signed-out at 1920 and 390 widths with no horizontal overflow; unknown slug shows friendly error. Settings > Web search shows status and surfaces 'Tavily rejected the key.' error on invalid key. Admin GET /api/users does NOT return search_key_enc. Private replay 401 without token, 403 for other owner, 404 while publication is 'taken_down', 200 again after 'allow'.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_replay_and_web.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/tests/test_web_and_replay.py",
+    "/app/test_reports/pytest/replay_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "replays.py:57 — `share()` reuses the same replays doc per run_id via upsert on {run_id}, then flips active=True with a fresh slug on re-share. Clean and gives a new slug after unshare, as required. OK.",
+    "replays.py:72-77 — `shared_run()` 404s uniformly for deleted project, suspended author (status != active), or taken_down publication. Confirmed via live test (take-down -> 404; allow -> 200).",
+    "replays.py:91 — public_shot restricts shot_id to pick_shots(run.checks) AND files.project_id match, so only screenshots belonging to that replay are served. OK.",
+    "replays.py public_replay response: compose() has no user_id/email/secret/storage_path/log fields (verified by string scan in tests).",
+    "account.py:156 — /api/users projection explicitly excludes search_key_enc. Good.",
+    "ReplayPages.tsx:65 — share link uses `location.origin/replay/<slug>`, which matches Routes.tsx `/replay/:slug`. Works signed-out.",
+    "ReplayPlayer.tsx — keyboard handler ignores events whose target is inside input/button/a, so ArrowLeft/Right on the public page always navigate slides unless the user is interacting with a control. Space toggles play/pause. Good UX."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_replay_and_web.py"
+  ],
+  "success_rate": {"backend": "100% (10/10 new + 26/26 existing passed; 3/3 unit)", "frontend": "100% (watch-replay, share, public /replay/<slug> desktop+390px, settings search section all pass)"},
+  "test_credentials": "See /app/memory/test_credentials.md; tokens via /app/tests/clerk_session.py <name> [ticket]",
+  "seed_data_creation": "Created temporary replay share on the existing finished project PID=cb24106311e0427796892ee6384117ab RID=904f7b9bcbbd491f9243780323615711. Final state: one active replay doc remains (new slug after lifecycle test); no projects/users/invites added. The project's publication was briefly taken_down and then re-allowed to 'offline' during testing, as rehearsed; it was left online before the test. No new builds were started.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New backend suite is /app/backend/tests/test_replay_and_web.py. It depends on /tmp/pid and /tmp/rid (an owner-owned finished build run). Owner is clerk user 'owner+clerk_test@example.com'. For the take-down/allow roundtrip tests to leave the project in a usable state, the fixture always re-allows via POST /api/admin/apps/{pid}/allow at the end. Note: `owned` dep returns 403 (not 404) when a non-owner member touches the replay routes — the brief allows either, so the test accepts both. Installer was NOT executed per instructions (do not run /app/install.sh). The rehearsal copy on ports 8088/8099 was ignored.",
+  "rca of the issue": "N/A — no issues found"
+}

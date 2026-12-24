@@ -18,9 +18,10 @@ function Finale({ replay, load }: { replay: Replay; load: (id: string) => Promis
   const last = replay.shots.findLast(s => s.ok && s.viewport === 'desktop') ?? replay.shots.findLast(s => s.ok)
   const cloud = replay.app_url?.startsWith('https://')
   return <div className="rp-final">
-    <div className="rp-words"><h2>It works</h2><Markdown>{replay.summary}</Markdown>
+    <div className="rp-words"><h2>It works</h2>
       {replay.app_url ? <a className="primary-button" href={replay.app_url} target="_blank" rel="noreferrer" data-testid="replay-open-app-link">Open the app <ExternalLink size={14} /></a>
-        : <p className="st-hint" data-testid="replay-offline-note">This app is not published, so here is its last tested screen.</p>}</div>
+        : <p className="st-hint" data-testid="replay-offline-note">This app is not published, so here is its last tested screen.</p>}
+      <Markdown>{replay.summary}</Markdown></div>
     {replay.app_url ? <iframe title={replay.title} data-testid="replay-app-frame" src={replay.app_url} sandbox={'allow-scripts allow-forms allow-modals allow-popups' + (cloud ? ' allow-same-origin' : '')} />
       : last && <Shot id={last.id} load={load} alt={'Finished ' + replay.title} />}
   </div>

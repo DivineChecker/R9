@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "node scripts/fetch-python.mjs",
+    "prebuild": "node scripts/fetch-python.mjs",
     "start": "vite",
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build --mode hosted",

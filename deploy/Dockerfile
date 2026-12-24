@@ -3,7 +3,8 @@ FROM node:24-bookworm-slim AS node
 FROM node AS site
 WORKDIR /src
 COPY frontend/ ./
-RUN rm -f .env && yarn install --frozen-lockfile --network-timeout 600000 && REACT_APP_BACKEND_URL= yarn build
+COPY deploy/frontend.lock.txt /tmp/yarn.lock
+RUN rm -f .env && cp -n /tmp/yarn.lock yarn.lock && yarn install --network-timeout 600000 && REACT_APP_BACKEND_URL= yarn build
 
 FROM caddy:2-alpine AS web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
