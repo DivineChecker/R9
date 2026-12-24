@@ -54,7 +54,7 @@ export function TerminalPanel({ state }: ProjectContext) {
   const [command, setCommand] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const base = '/projects/' + state.project.id
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [lines])
+  useEffect(() => { void end.current?.scrollIntoView({ block: 'end' }) }, [lines])
   const run = () => void act('run', async () => {
     const result = await api.send<{ code: number; output: string }>('POST', base + '/terminal', { command })
     setLines(old => [...old, '$ ' + command, result.output + (result.code ? `\n[exit ${result.code}]` : '')])

@@ -49,7 +49,8 @@ def perform(page, base, step):
     elif action == "expect_gone":
         page.get_by_text(step.get("text") or step.get("value") or "").first.wait_for(state="hidden", timeout=8000)
     elif action == "expect_visible":
-        page.locator(step["selector"]).first.wait_for(state="visible", timeout=8000)
+        found = page.locator(step["selector"]) if step.get("selector") else page.get_by_text(step.get("text") or step.get("value") or "")
+        found.first.wait_for(state="visible", timeout=8000)
     else:
         raise ValueError("Unknown action " + action)
 

@@ -1,0 +1,33 @@
+{
+  "summary": "Rev9 Studio Phase-1 MVP: tested roles/access, member-create-503, owner controls, preview isolation headers, and critical UI flows. 26/26 backend tests passed (1 skipped by design). Frontend smoke test confirms: member sees 'Building is paused' note and gets a clear 503 message on build attempts; owner sees cloud-not-connected/owner-setup notes, invites, user rows with Suspend/Let-in/Limits; project page shows all 7 tabs; Publish panel shows live-app-link.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "projects.py MAX_UPLOAD covers per-file size (15MB) but seed upload size check (line 90) sums text lengths only (characters, not bytes); non-ASCII seeds could bypass the limit slightly. Low-risk because bounded by 2000 file count.",
+    "preview.py: Preview isolation relies on Content-Security-Policy 'sandbox' (no allow-same-origin) and DROP_IN removes cookie/authorization/origin/referer on inbound requests \u2014 verified. The outbound Response sets `Access-Control-Allow-Origin: *` which is fine for sandboxed frames.",
+    "account.py set_role lets admin\u2192admin re-set without a keep_an_admin check (irrelevant). Suspended account restore also uses the same /users/{id} endpoint \u2014 OK.",
+    "members.py current_member reads CLERK_SECRET_KEY at every fresh profile fetch via os.environ['CLERK_SECRET_KEY'] (hard key access). If the key is ever unset at runtime it will raise KeyError (500) instead of the intended 503; consider using os.environ.get with a clear error.",
+    "projects.py HIDDEN already excludes secrets/port/pub_port/vm/user_id \u2014 state response confirmed no leaks (verified in test_state)."
+  ],
+  "updated_files": [
+    "/app/memory/test_credentials.md",
+    "/app/backend/tests/__init__.py",
+    "/app/backend/tests/backend_test.py"
+  ],
+  "success_rate": {"backend": "100% (26/26 passed, 1 skipped by design)", "frontend": "100% (smoke flows verified)"},
+  "test_credentials": "See /app/memory/test_credentials.md (owner, member, other +clerk_test@example.com; tokens via /app/tests/clerk_session.py)",
+  "seed_data_creation": "Created a 'waiting' test user 'other+clerk_test@example.com' (user_3Nvx58zWHfSPLUAAmIvVqrWR3Na) via Clerk sessions API to verify waiting-user access rules. Left in place as instructed. No projects, connections, or publications were created in backend tests (only temporary secret which was cleaned up).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend tests live at /app/backend/tests/backend_test.py and cover: no-token 401, waiting-user 403 on /api/projects, member 403 on /api/admin/overview/users/settings, member 404 on every /api/projects/{owner_id}/... route, role/status in request bodies ignored (UserChange schema has no 'role'), only-admin cannot be demoted/suspended (409), member create project returns 503 with clear message (no cloud computer + role!=admin), /api/me shape, connections list has 'builtin' for admin only, invalid OpenAI key returns 400, preview/live unknown slugs return 404, owner's state never leaks secrets/ports/vm/user_id, project secrets are set/deleted and the value is never returned. Live preview CSP header verified via curl: 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads' (no allow-same-origin). Owner project id=b5a2e90f38fc42e3b062bde0b967a27f ('Shared reading list', local) is already finished with a live publication (slug=shared-reading-list-af5a35) and 3 versions. Freestyle (cloud) is NOT configured by design; do not attempt a member cloud build. For heavier UI flows (ask-mode CSV, Classic workspace /classic, publish rollback via UI, mobile 390px overflow check, suspend\u2192restore roundtrip) use the Clerk sign-in tickets (clerk_session.py <name> ticket) and the existing finished project rather than building anew to save AI credits.",
+  "rca of the issue": "N/A \u2014 no issues found"
+}

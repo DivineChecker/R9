@@ -182,6 +182,8 @@ class LocalSandbox(Sandbox):
         pass
 
     async def destroy(self):
+        if not self.root.exists():
+            return
         await self.stop_service("app")
         process = await asyncio.create_subprocess_exec("rm", "-rf", self.home)
         await process.wait()
