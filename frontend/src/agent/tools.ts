@@ -1,3 +1,4 @@
+import { trackExternalAction } from './recovery'
 import { searchCode } from './retrieval'
 import { redact } from '../workspace/exports'
 import { approvedBuild, availableBuilds, buildCopy, buildDescription, builds, requiresInstall, type BuildKind } from '../terminal/jobs'
@@ -156,6 +157,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
     }
     if (!enabledTools.some(tool => tool.name === block.name)) return result('Unavailable in this mode.', true)
     log(block.name + (label ? ' · ' + label : ''))
+    const release = trackExternalAction(block.name)
     try {
       switch (block.name) {
         case 'runBuild': {
@@ -371,7 +373,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
       const text = messageOf(error)
       log(text, 'warn')
       return result(text, true)
-    }
+    } finally { release?.() }
   }
   return { toolCall, get finalOnly() { return finalOnly } }
 }

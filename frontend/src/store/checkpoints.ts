@@ -111,6 +111,22 @@ export function resumeCodeSnapshot(id: string) {
   return before ? { before, created: task.created } : undefined
 }
 
+// Code and Autopilot are mutually exclusive. Keep the pre-task tree in
+// the same project history so Revert spans both sides of a page reload.
+export async function prepareCodeCheckpoint(id: string, resume: boolean, interrupted: boolean) {
+  const scope = context
+  if (!scope.db) return
+  await loaded
+  if (interrupted) {
+    const saved = await baseline(scope)
+    if (saved?.id === id) return saved
+  }
+  const prior = resume && resumeCodeSnapshot(id)
+  const starting = { id, ...(prior || { created: Date.now(), before: snapshot(useWorkspace.getState()) }) }
+  await baseline(scope, starting)
+  return starting
+}
+
 export function startCheckpoint(id: string, durable?: Baseline, resumeCode = false) {
   const scope = context
   const prior = resumeCode ? resumeCodeSnapshot(id) : undefined

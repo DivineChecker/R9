@@ -6,6 +6,7 @@ export type Replay = { source: string; message: Record<string, unknown> }
 export type ApiMessage = { replay?: Replay; role: 'user' | 'assistant'; content: string | (ToolBlock | TextBlock | ToolResult)[] }
 export type BuildPolicy = 'ask' | 'status' | 'logs'
 export type Approval = {
+  providerId?: string; onReloadConsent?: (allow: boolean) => void
   onBuildApproval?: (retry: boolean, shareLogs: boolean) => void
   kind?: 'provider' | 'ssh'; title: string; description: string; detail: string; confirm: string; danger?: boolean; diff?: FileChange; decline?: string
 }

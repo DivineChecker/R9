@@ -42,7 +42,7 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
     const purpose = (fallback ? 'Fallback · ' : '') + role
     const ask = async () => {
       const allowed = await approve({
-        kind: 'provider',
+        kind: 'provider', providerId: profile.id,
         title: 'Connect to ' + displayName(profile),
         description: 'Send prompts, chat history, notes, relevant files and tool results across models and roles until reload or connection changes.',
         detail: purpose + ' · ' + profile.model + '\n' + apiBase(profile) + (viaRelay(profile) ? '\nVia workspace relay' : '\nDirect browser connection'),
@@ -83,6 +83,10 @@ export function createRouter(directory: Directory, approved: Set<string>, approv
         current.set(role, config)
         return result
       } catch (error) {
+        // Chromium rejects the pending fetch just before pagehide. Let that
+        // event save the run before a network error can settle it as failed.
+        if (!signal.aborted && !(error instanceof ProviderError) && typeof window !== 'undefined')
+          await new Promise(resolve => setTimeout(resolve, 0))
         signal.throwIfAborted()
         if (!recovered && !streamed && contextRejection(error)) {
           recovered = true

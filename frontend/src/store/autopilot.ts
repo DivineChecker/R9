@@ -1,3 +1,4 @@
+import { reloadReason } from '../agent/recovery'
 import type { BuildPolicy, ChatOptions } from '../agent/types'
 import type { AgentStatus } from '../agent/team/types'
 import { create } from 'zustand'
@@ -44,7 +45,7 @@ export function activateAutopilot(id: string) {
   const settings = globalSettings()
   const saved = id === FIRST_PROJECT ? settings.run : getSaved<AutoRun | null>(runKey(id), null)
   const run: AutoRun | null = saved?.status === 'running'
-    ? { ...saved, status: 'paused', reason: 'Interrupted by reload. Resume to continue from the saved workspace.',
+    ? { ...saved, status: 'paused', reason: reloadReason,
         agents: saved.agents?.map(agent => {
           if (agent.status === 'queued' || agent.status === 'running') return { ...agent, status: 'stopped', step: 'Interrupted by reload' }
           if ((agent.status === 'completed' || agent.status === 'conflict') && agent.report?.changed.length)

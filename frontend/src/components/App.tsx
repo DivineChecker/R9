@@ -9,6 +9,8 @@ import { DownloadContext, downloads } from './Downloads'
 import { redact, redactKnownCredentials } from '../workspace/exports'
 import { useEditor } from '../store/editor'
 import { compactContext } from '../agent/context'
+import { reloadConnection, takeReload, watchReload } from '../agent/recovery'
+import type { CodePause } from '../store/types'
 import { runAgent } from '../agent/loop'
 import { createWebSession, emptyWebSettings, newWebTaskAccess, publicSourceURL, webPreference } from '../agent/web'
 import { WebAccessSettings } from './WebSettings'
@@ -34,9 +36,9 @@ import { createRouter, primary } from '../providers/router'
 import { displayName } from '../providers/directory'
 import { messageOf, uid } from '../shared'
 import { log, switchThread, switchVersion, useRuntime, useWorkspace } from '../store/state'
-import { flushWorkspace, useProjects } from '../store/workspaceStorage'
+import { flushWorkspace, useProjects, useWorkspaceStorage } from '../store/workspaceStorage'
 import { CHAT_OPTIONS_KEY, getSaved, setSaved } from '../store/storage'
-import { prepareAutopilotCheckpoint, saveAutopilotPause, startCheckpoint, useCheckpoints } from '../store/checkpoints'
+import { prepareAutopilotCheckpoint, prepareCodeCheckpoint, saveAutopilotPause, startCheckpoint, useCheckpoints } from '../store/checkpoints'
 import { TaskEstimate, UsageProfiles } from './Usage'
 import { LineDiff, TaskChanges } from './Checkpoints'
 import { PendingFiles } from './PendingFiles'
@@ -189,7 +191,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
     replaceAnswer(current.id, runSummary(status, reason, current, diff, await workspaceVersion()))
   }
 
-  async function agent(prompt = draft, resume?: AutoRun, revision?: ChatRevision, documentRevision?: Artifact, continueFrom?: string) {
+  async function agent(prompt = draft, resume?: AutoRun, revision?: ChatRevision, documentRevision?: Artifact, continueFrom?: string, reloadApproved = false) {
     const workspace = useWorkspace.getState()
     const last = workspace.chat.at(-1)
     const previous = continueFrom && last?.id === continueFrom ? last : undefined
@@ -214,7 +216,8 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
     }
     const isAuto = !compact && (!!resume || activeOptions.mode === 'Autopilot')
     const route = primary(manager.directory, compact ? 'summarizer' : isAuto || activeOptions.mode === 'Code' ? 'coder' : activeOptions.mode === 'Plan' ? 'planner' : 'chat')
-    if (!manager.directory.profiles.find(p => p.id === route.id)?.key) { if (!compact && !resume && !revision && !documentRevision && !continuation) setDraft(prompt); showSettings(); return }
+    const coder = manager.directory.profiles.find(p => p.id === route.id)
+    if (!coder?.key) { if (!compact && !resume && !revision && !documentRevision && !continuation) setDraft(prompt); showSettings(); return }
     if (!route.model) {
       if (!compact && !resume && !revision && !documentRevision && !continuation) setDraft(prompt)
       if (editing || documentRevision) showSettings()
@@ -238,6 +241,17 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
     const spendLimit = coding ? settings.spendLimit : undefined
     let started = Date.now()
     let ordinaryUsage = codeResume?.usage ?? emptyUsage
+    let unwatch: (() => void) | undefined
+    let keepApproval = reloadApproved
+    // Recovered access must not extend to a later task in the new document.
+    const consent = reloadApproved ? new Set([route.id]) : manager.consent
+    let codeStarted = false
+    let pendingChecks = codeResume?.checks ?? { failed: [], rejected: [], external: [], execution: false }
+    const saveCode = (checks: CodePause['checks'] = pendingChecks) => {
+      pendingChecks = checks
+      const pausedCode: CodePause = { interrupted: true, goalId, options: activeOptions, usage: ordinaryUsage, checks }
+      useWorkspace.setState(state => ({ chat: state.chat.map(item => item.id === streamId ? { ...item, pausedCode } : item) }))
+    }
     let ticker: ReturnType<typeof setInterval> | undefined
     let idle: ReturnType<typeof inactivityTimer> | undefined
     let activity: ReturnType<typeof trackActivity> | undefined
@@ -279,6 +293,20 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
         controller.signal.throwIfAborted()
         if (!await flushWorkspace()) throw new Error('Browser storage cannot save the workspace.')
         controller.signal.throwIfAborted()
+      } else if (coding) {
+        codeStarted = true
+        saveCode()
+        baseline = await prepareCodeCheckpoint(streamId, !!codeResume, !!codeResume?.interrupted).catch(() => {
+          notify('Could not save the starting files for recovery.')
+          return undefined
+        })
+        await flushWorkspace()
+        controller.signal.throwIfAborted()
+      }
+      if (coding && baseline) {
+        unwatch = watchReload({ id: streamId, goalId, project: projectId, mode: isAuto ? 'Autopilot' : 'Code' }, route,
+          () => !controller.signal.aborted && !pendingApproval.current && useWorkspaceStorage.getState().phase === 'saved',
+          () => keepApproval && consent.has(route.id) ? reloadConnection(coder) : undefined)
       }
 
       // A spending cap needs rates before dispatch. Other tasks can display
@@ -299,13 +327,19 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       idle = startIdle()
       const taskApproval: Approve = async (request, signal) => {
         idle?.stop()
+        if (unwatch && request.kind === 'provider' && request.providerId === route.id && coder.remember) {
+          request = { ...request, onReloadConsent: allow => { keepApproval = allow } }
+        }
         try { return await approve(request, signal) }
         finally { if (!controller.signal.aborted) idle = startIdle() }
       }
       if (isAuto) ticker = setInterval(updateElapsed, 1000)
       const budget = enforceLimits(limits, () => isAuto ? live().usage : ordinaryUsage, usage => {
         if (isAuto) updateRun(streamId, { usage, elapsedMs: elapsed() })
-        else ordinaryUsage = usage
+        else {
+          ordinaryUsage = usage
+          if (codeStarted) saveCode()
+        }
       }, {
         autoContinue, spendLimit,
         onExceeded: error => controller.abort(error),
@@ -320,6 +354,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
           useWorkspace.setState(state => ({ usage: {
             ...state.usage, [streamId]: addEstimate(state.usage?.[streamId], target, estimate, previous),
           } }))
+          if (coding) void flushWorkspace()
         },
       })
       const beforeSend: BeforeSend = (profile, payload, agent) => {
@@ -335,7 +370,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       }
       const queuedApproval = serialApprovals(taskApproval)
       if (compact) {
-        const summarizer = createRouter(manager.directory, manager.consent, queuedApproval, controller.signal, log,
+        const summarizer = createRouter(manager.directory, consent, queuedApproval, controller.signal, log,
           undefined, undefined, beforeSend, undefined, () => idle?.touch())
         const count = await compactContext(summarizer, 'summarizer', true)
         setDrafts(current => current[projectId]?.trim() === '/compact' ? { ...current, [projectId]: '' } : current)
@@ -364,7 +399,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
               })) }) }),
         })),
       })
-      const router = createRouter(manager.directory, manager.consent, isAuto ? agentApproval(queuedApproval, 'Main agent') : queuedApproval, controller.signal, message => {
+      const router = createRouter(manager.directory, consent, isAuto ? agentApproval(queuedApproval, 'Main agent') : queuedApproval, controller.signal, message => {
         log(message)
         useRuntime.setState({ stage: message })
       }, undefined, undefined, beforeSend, undefined, activity?.stream())
@@ -372,7 +407,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       const openAgentRouter: OpenAgentRouter = (agent, model, step) => {
         const target = subagentTarget(manager.directory, agent.role, model)
         const label = agentLabel(agent)
-        return createRouter(manager.directory, manager.consent, agentApproval(queuedApproval, label), controller.signal, message => {
+        return createRouter(manager.directory, consent, agentApproval(queuedApproval, label), controller.signal, message => {
           step(message)
           log(label + ' · ' + message)
         }, undefined, undefined, beforeSend, { target, agent: agent.id, consents }, activity?.stream(label))
@@ -394,7 +429,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       } else {
         await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents,
           !!continuation && !codeResume, keys, undefined, activity?.updates,
-          coding ? { buildPolicy: buildPolicy(projectId, 'Code'), interval: limits.rounds, usage: () => ordinaryUsage, goalId, resume: codeResume } : undefined)
+          coding ? { buildPolicy: buildPolicy(projectId, 'Code'), interval: limits.rounds, usage: () => ordinaryUsage, goalId, resume: codeResume, baseline, saveChecks: saveCode } : undefined)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
@@ -415,6 +450,11 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
         replaceAnswer(streamId, [before, reason].filter(Boolean).join('\n\n'))
       }
     } finally {
+      unwatch?.()
+      // A real RunPause writes its own resumable record. Only clear the
+      // live recovery snapshot on a normal return, Stop or failure.
+      if (codeStarted) useWorkspace.setState(state => ({ chat: state.chat.map(item =>
+        item.id === streamId && item.pausedCode?.interrupted ? { ...item, pausedCode: undefined } : item) }))
       if (!compact) detachTemporary()
       clearInterval(ticker)
       idle?.stop()
@@ -426,6 +466,21 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       useRuntime.setState({ taskId: null, stage: '' })
     }
   }
+  useEffect(() => {
+    // Let a development StrictMode remount settle before consuming the ticket.
+    let disposed = false
+    queueMicrotask(() => {
+      if (disposed) return
+      const route = primary(manager.directory, 'coder')
+      const profile = manager.directory.profiles.find(p => p.id === route.id)
+      const task = takeReload(projectId, useWorkspace.getState().chat, useAutopilot.getState().run, route, profile)
+      if (!task || activeJob.current || useWorkspaceStorage.getState().temporary) return
+      if (task.mode === 'Autopilot') void agent(task.goal, task.run, undefined, undefined, undefined, task.approved)
+      else void agent('', undefined, undefined, undefined, task.id, task.approved)
+    })
+    return () => { disposed = true }
+  }, [])
+
   function resumeRun() {
     if (!run || run.status !== 'paused' || activeJob.current || useProjects.getState().busy || useRuntime.getState().testRun?.running) return
     const goal = inThread(run)
@@ -499,9 +554,10 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
                   }) : []
                 return <Fragment key={item.id}>
                   {item.role === 'assistant' && <Thinking id={item.id} />}
-                  {(item.text || item.outputLimit) && <article className={'chat-message ' + item.role}>
+                  {(item.text || item.outputLimit || (!streaming && item.pausedCode)) && <article className={'chat-message ' + item.role}>
                     <div className="message-label">{item.role === 'assistant' ? <><Sparkles size={13} />Rev9 agent</> : 'You'}</div>
                     {item.text && <ChatContent text={item.text} user={item.role === 'user'} streaming={streaming} />}
+                    {!streaming && item.pausedCode?.interrupted && <p>Code was interrupted. Resume from the saved files.</p>}
                     {!streaming && item.outputLimit && <p>The model reached its output limit. Any completed file changes are saved.</p>}
                     {!streaming && <div className="chat-message-tools">
                       {showContinue && <button type="button" className="cp-action" disabled={messageActionsDisabled}
@@ -563,6 +619,10 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
             <strong>{approval.title}</strong>
             <div className="connect-destination">{approval.detail.split('\n').join(' · ')}</div>
             <p>{approval.description}</p>
+            {approval.onReloadConsent && <label className="check-label" key={approval.id}>
+              <input type="checkbox" onChange={event => approval.onReloadConsent?.(event.target.checked)} />
+              Keep this approval for this task if I reload this tab
+            </label>}
           </div>
           <div className="connect-actions">
             {job === 'autopilot' && <button type="button" onClick={pause}>Pause</button>}

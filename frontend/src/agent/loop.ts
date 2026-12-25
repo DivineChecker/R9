@@ -1,6 +1,7 @@
 import { filesChanged, progressGuard, taskHistory } from './progress'
 import { RunPause, type Usage } from './budget'
 import { redact } from '../workspace/exports'
+import type { Baseline } from '../store/projectTypes'
 import type { CodePause } from '../store/types'
 import { remoteNames, checkName, isCheck } from '../access/session'
 import { withUpdates, type Updates } from './activity'
@@ -18,10 +19,11 @@ import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-type CodeControl = { buildPolicy?: BuildPolicy; interval: number; usage: () => Usage; goalId: string; resume?: CodePause }
+type CodeControl = { buildPolicy?: BuildPolicy; interval: number; usage: () => Usage; goalId: string; resume?: CodePause
+  baseline?: Baseline; saveChecks?: (checks: CodePause['checks']) => void }
 
 export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates, control?: CodeControl) {
-  const finish = startCheckpoint(streamId, undefined, !!control?.resume)
+  const finish = startCheckpoint(streamId, control?.baseline, !!control?.resume)
   const verifier = createVerifier(signal, keys, runners, control?.resume?.checks)
   let outcome: Checkpoint['status'] = 'failed'
   try {
@@ -151,6 +153,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       if (needsCheck()) {
         useRuntime.setState({ stage: 'Verifying changes' })
         const verdict = await verifier.verify()
+        control?.saveChecks?.(verifier.outstanding())
         signal.throwIfAborted()
         if (verdict.status !== 'passed') {
           const retry = !session.finalOnly && verifier.retry(verdict, router.retries)
@@ -196,6 +199,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
       if ((call.name === 'runBuild' && call.input.kind !== 'install') || (call.name === 'runFreestyle' && call.input.check === true) ||
           (call.name === 'runCode' && call.input.compileOnly !== true && ['javascript', 'python'].includes(String(call.input.language))))
         verifier.record(files, !result.is_error, result.content)
+      control?.saveChecks?.(verifier.outstanding())
     }
     messages.push({ role: 'user', content: results })
     if (hold) warning = observe(calls, results, filesChanged(beforeTools, useWorkspace.getState().files))
