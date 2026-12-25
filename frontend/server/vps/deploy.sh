@@ -98,13 +98,14 @@ docker build -t rev9-workspace:2026-12 server/terminal
 # Ship the same Node binary to the host so systemd needs no global npm or nvm.
 release=$(mktemp -d "$root/release.XXXXXXXX")
 chown rev9:rev9 "$release"
-git archive HEAD | docker run --rm -i --user "$(id -u rev9):$(id -g rev9)" \
+git show HEAD:deploy/frontend.lock.txt > "$release/yarn.lock"
+chown rev9:rev9 "$release/yarn.lock"
+git archive HEAD:frontend | docker run --rm -i --user "$(id -u rev9):$(id -g rev9)" \
   -e HOME=/tmp --mount "type=bind,source=$release,target=/build" -w /build \
   rev9-workspace:2026-12 sh -ec '
     tar -xf -
-    npm ci --include=dev --no-audit --no-fund
-    npm run build
-    npm prune --omit=dev --no-audit --no-fund
+    yarn install --frozen-lockfile --non-interactive --network-timeout 600000
+    yarn build:classic
     cp /usr/local/bin/node ./node
   '
 chown -R root:root "$release"

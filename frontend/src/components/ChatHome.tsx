@@ -83,7 +83,7 @@ const shortcuts = [
 ] as const
 
 export function ChatHome({ autopilotJob, profile, options, setOptions, selector, effortModel, chooseModel, connectionPrompt, draft, setDraft, send, compact, stop, job, showSettings, composer, transcript, notify, runPanel, pausedThread, openLimits, openWebSettings, previewKeys }: {
-  autopilotJob: ReturnType<typeof useAutopilotJob>; profile: Profile; options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
+  autopilotJob?: ReturnType<typeof useAutopilotJob>; profile: Profile; options: ChatOptions; setOptions: (value: ChatOptions) => void; selector: ReactNode; effortModel: string; chooseModel: () => void; draft: string
   setDraft: (value: string) => void; send: (event: FormEvent) => void; compact: () => void; stop: () => void; job: string
   showSettings: () => void; composer: RefObject<HTMLTextAreaElement | null>
   connectionPrompt: ReactNode; openWebSettings: () => void
@@ -93,7 +93,7 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
   const download = useDownloads()
   const navigate = useNavigate()
   const away = useLocation().pathname !== '/'
-  const auto = options.mode === 'Autopilot'
+  const auto = options.mode === 'Autopilot' && autopilotJob
   const jobFiles = useRef<HTMLInputElement>(null)
   const access = useAccess()
   const { chat, summarized, threads, files, titles, github } = useWorkspace()
@@ -299,9 +299,9 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
       {access.ssh && <button type="button" onClick={() => useAccess.setState({ ssh: undefined })} title="Detach server"><Server size={14} />{access.ssh.alias} ×</button>}
       {access.tab && <button type="button" onClick={() => useAccess.setState({ tab: undefined })} title="Detach tab from agent"><Globe size={14} />{access.tab.origin} ×</button>}
     </div>}
-    {auto && !!autopilotJob.uploads.length && <div className="st-files">{autopilotJob.uploads.map((file, i) => <span key={i}>{file.name}<button type="button" aria-label={'Remove ' + file.name} onClick={() => autopilotJob.setUploads(autopilotJob.uploads.filter((_, n) => n !== i))}><X size={13} /></button></span>)}</div>}
+    {auto && !!auto.uploads.length && <div className="st-files">{auto.uploads.map((file, i) => <span key={i}>{file.name}<button type="button" aria-label={'Remove ' + file.name} onClick={() => auto.setUploads(auto.uploads.filter((_, n) => n !== i))}><X size={13} /></button></span>)}</div>}
     <textarea ref={composer} data-testid="goal-input" aria-label="Message the coding agent" maxLength={MAX_CHAT_PROMPT} rows={2}
-      placeholder={auto ? 'Describe the goal. Autopilot plans, builds, tests and fixes it on its own.' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
+      placeholder={auto ? 'Describe the goal. Autopilot plans, builds, tests and fixes it on its own.' : options.mode === 'Autopilot' ? 'What goal should Autopilot verify?' : options.mode === 'Plan' ? 'What would you like to plan?' : options.mode === 'Ask' ? 'What would you like to know?' : 'How can I help?'}
       value={draft} onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
@@ -335,11 +335,11 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
             <button type="button" disabled={Boolean(job)} onClick={() => { setPopup(null); setImportOpen('files') }}><Upload size={16} />Import files, folders or ZIP</button>
           </div>}
         </div>
-        <input ref={jobFiles} type="file" multiple hidden data-testid="goal-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.xlsx,.csv,.txt,.md,.json" onChange={event => { autopilotJob.setUploads([...autopilotJob.uploads, ...event.target.files ?? []].slice(0, 10)); event.target.value = '' }} />
+        <input ref={jobFiles} type="file" multiple hidden data-testid="goal-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.xlsx,.csv,.txt,.md,.json" onChange={event => { autopilotJob?.setUploads([...autopilotJob.uploads, ...event.target.files ?? []].slice(0, 10)); event.target.value = '' }} />
         <div className="mode-anchor">
           <button data-testid="mode-button" className="mode-button" type="button" onClick={() => setPopup(popup === 'mode' ? null : 'mode')} aria-expanded={popup === 'mode'} disabled={Boolean(job) || !!pausedThread}><mode.icon size={17} />{options.mode}<ChevronDown size={13} /></button>
           {popup === 'mode' && <div className="mode-list">{modes.map(choice => <button type="button" key={choice.title} onClick={() => { setOptions({ ...options, mode: choice.title }); setPopup(null) }}>
-            <choice.icon size={18} /><span>{choice.title}<small>{choice.info}</small></span>{options.mode === choice.title && <Check size={15} />}
+            <choice.icon size={18} /><span>{choice.title}<small>{choice.title === 'Autopilot' && !autopilotJob ? 'Plan, edit and verify a goal' : choice.info}</small></span>{options.mode === choice.title && <Check size={15} />}
           </button>)}{!auto && <button type="button" onClick={() => { setPopup(null); openLimits() }}><Settings size={17} />Run limits</button>}</div>}
         </div>
         {!auto && <EffortPicker value={options.effort} model={effortModel} chooseModel={chooseModel}
@@ -351,7 +351,7 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
         <IconButton title="Response preferences" onClick={() => setPopup('preferences')}><SlidersHorizontal size={17} /></IconButton></>}
         {job === 'agent' || job === 'compact'
           ? <button type="button" className="chat-submit" aria-label="Stop agent" onClick={stop}><Square size={14} fill="currentColor" /></button>
-          : <button className="chat-submit" type="submit" data-testid="goal-send-button" disabled={!draft.trim() || (auto && (autopilotJob.busy || !autopilotJob.ready)) || Boolean(job) || !!pausedThread || testing} aria-label="Send message" title="Send message"><ArrowUp size={19} strokeWidth={2.1} /></button>}
+          : <button className="chat-submit" type="submit" data-testid="goal-send-button" disabled={!draft.trim() || !!(auto && (auto.busy || !auto.ready)) || Boolean(job) || !!pausedThread || testing} aria-label="Send message" title="Send message"><ArrowUp size={19} strokeWidth={2.1} /></button>}
       </div>
     </div>
   </form>
@@ -365,14 +365,14 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
       <IconButton title="Agent activity" onClick={() => setPopup('activity')}><Activity size={20} /></IconButton>
       <div className="rail-spacer" />
       <IconButton title="Chat model connections" onClick={showSettings}><SlidersHorizontal size={20} /></IconButton>
-      <RailLinks />
+      {autopilotJob ? <RailLinks /> : <button type="button" className="rail-avatar" aria-label="Rev9 Studio settings" onClick={showSettings}>R9</button>}
     </nav>
     {sidebar && <>
       <button type="button" className="drawer-scrim" aria-label="Close sidebar" onClick={() => setSidebar(false)} />
       <aside className="chat-sidebar" aria-label="Projects and chats">
         <button type="button" className="project-switcher" aria-label={'Manage projects · ' + (project?.name ?? 'Workspace')}
           aria-haspopup="dialog" onClick={() => setProjectsDialog(true)}><FolderCode size={17} /><bdi>{project?.name ?? 'Workspace'}</bdi><ChevronDown size={15} /></button>
-        <JobList open={id => { navigate('/p/' + id); if (window.innerWidth <= 800) setSidebar(false) }} />
+        {autopilotJob && <JobList open={id => { navigate('/p/' + id); if (window.innerWidth <= 800) setSidebar(false) }} />}
         <div className="chat-section-title">
           <button type="button" aria-expanded={projectsOpen} onClick={() => setProjectsOpen(!projectsOpen)}>Files{projectsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
           <div className="project-actions">
@@ -441,7 +441,7 @@ export function ChatHome({ autopilotJob, profile, options, setOptions, selector,
         <div className="home-intro">
           <h1><RevMark />What are we building?</h1>
           {input}
-          {auto && !autopilotJob.ready && <p className="st-note" data-testid="no-computers-note">Autopilot is off until the service owner connects cloud computers. The other modes work in this tab.</p>}
+          {auto && !auto.ready && <p className="st-note" data-testid="no-computers-note">Autopilot is off until the service owner connects cloud computers. The other modes work in this tab.</p>}
           <div className="task-starters">{shortcuts.map(item => <button type="button" key={item.title}
             onClick={() => { setOptions({ ...options, mode: item.mode }); setDraft(item.draft); composer.current?.focus() }}>
             <item.icon size={16} />{item.title}

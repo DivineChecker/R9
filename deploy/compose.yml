@@ -23,6 +23,8 @@ services:
       STORAGE_DIR: /var/lib/rev9-files
       LOCAL_SANDBOX: "1"
       CLERK_PROXY: "0"
+      REV9_RELEASE: ${REV9_RELEASE:-unknown}
+      REV9_CF_MODE: ${CF_MODE:-}
     volumes: [files:/var/lib/rev9-files, projects:/var/lib/rev9]
     depends_on:
       mongo: { condition: service_healthy }

@@ -51,3 +51,15 @@ test('only a Quick Tunnel changes relayed streams to complete JSON responses', a
     assert.equal((await response.json()).choices[0].message.content, 'OK')
   }
 })
+
+test('hosted Quick Tunnel explicitly disables SSE behind the loopback relay', async () => {
+  const request = new Request('http://127.0.0.1:3001/api/openai/chat/completions', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'fixture', origin: 'http://127.0.0.1:3001' },
+    body: JSON.stringify({ model: 'sample', stream: true, stream_options: { include_usage: true } }),
+  })
+  const response = await relayRev9(request, async (_, init) => {
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(init.body)), { model: 'sample', stream: false })
+    return Response.json({ choices: [{ message: { content: 'OK' } }] })
+  }, { quickTunnel: true })
+  assert.equal(response.status, 200)
+})

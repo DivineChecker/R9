@@ -99,10 +99,10 @@ const hostedBuild: Plugin = {
 }
 export default defineConfig(({ mode }) => ({
   // A shared build must never ship an operator's provider credential.
-  define: mode === 'hosted' ? { 'import.meta.env.VITE_ANTHROPIC_API_KEY': '""' } : {},
+  define: mode === 'hosted' || mode === 'classic' ? { 'import.meta.env.VITE_ANTHROPIC_API_KEY': '""' } : {},
   envPrefix: ['VITE_', 'REACT_APP_'],
   resolve: { dedupe: ['react', 'react-dom'] },
   server: { host: '0.0.0.0', port: 3000, strictPort: true, allowedHosts: true, hmr: { clientPort: 443, protocol: 'wss' } },
-  build: { outDir: 'build', chunkSizeWarningLimit: 4000 },
+  build: { outDir: mode === 'classic' ? 'dist/client' : 'build', chunkSizeWarningLimit: 4000 },
   plugins: [react(), tailwindcss(), pythonAssets, apiRoute, ...(mode === 'hosted' ? [hostedBuild] : [])],
 }))

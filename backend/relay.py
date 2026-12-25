@@ -23,7 +23,8 @@ async def start():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         state["port"] = s.getsockname()[1]
-    env = {"PATH": os.environ["PATH"], "RELAY_PORT": str(state["port"]), "COSTPERTOKEN_API_KEY": os.environ.get("COSTPERTOKEN_API_KEY", "")}
+    env = {"PATH": os.environ["PATH"], "RELAY_PORT": str(state["port"]), "COSTPERTOKEN_API_KEY": os.environ.get("COSTPERTOKEN_API_KEY", ""),
+           "REV9_CF_MODE": os.environ.get("REV9_CF_MODE", "")}
     state["process"] = await asyncio.create_subprocess_exec("node", str(SCRIPT), env=env)
 
 

@@ -22,7 +22,7 @@ def node_install():
         '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org/')
 
 
-def python_install():
+def python_install(pytest=False):
     if not Path('requirements.txt').is_file():
         raise ValueError('Select requirements.txt in the project directory.')
     # Only allow named wheel requirements. pip options, local projects and
@@ -34,7 +34,8 @@ def python_install():
     run('python3', '-I', '-m', 'venv', '/tmp/rev9-venv')
     os.environ['PATH'] = '/tmp/rev9-venv/bin:' + os.environ['PATH']
     run('python3', '-I', '-m', 'pip', 'install', '--disable-pip-version-check',
-        '--no-cache-dir', '--only-binary=:all:', '-r', 'requirements.txt')
+        '--no-cache-dir', '--only-binary=:all:', '-r', 'requirements.txt',
+        *(['pytest'] if pytest else []))
 
 
 def artifact(path, limit):
@@ -95,7 +96,7 @@ def main(kind, directory, install, *command):
                 raise ValueError('Select package.json or requirements.txt.')
             return
         if kind in ('python', 'pytest'):
-            python_install()
+            python_install(pytest=kind == 'pytest')
         else:
             node_install()
         # Revoke the socket at the broker before running project commands.

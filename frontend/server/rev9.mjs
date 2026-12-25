@@ -8,7 +8,7 @@ function jsonError(status, message) {
   return Response.json({ error: { message } }, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
-export async function relayRev9(request, send = (url, init) => globalThis.fetch(url, init)) {
+export async function relayRev9(request, send = (url, init) => globalThis.fetch(url, init), { quickTunnel = false } = {}) {
   const url = new URL(request.url)
   const provider = url.pathname.split('/')[2]
   if (!isProviderPath(url.pathname) || !Object.hasOwn(providers, provider)) return jsonError(404, 'Unknown provider.')
@@ -62,7 +62,7 @@ export async function relayRev9(request, send = (url, init) => globalThis.fetch(
       }
       // Quick Tunnels do not support SSE. Direct browser calls and named
       // tunnels keep their usual streaming behavior.
-      if (url.hostname.endsWith('.trycloudflare.com')) {
+      if (quickTunnel || url.hostname.endsWith('.trycloudflare.com')) {
         let payload
         try { payload = JSON.parse(new TextDecoder().decode(body)) }
         catch { return jsonError(400, 'Invalid JSON request.') }

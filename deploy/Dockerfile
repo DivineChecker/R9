@@ -4,7 +4,7 @@ FROM node AS site
 WORKDIR /src
 COPY frontend/ ./
 COPY deploy/frontend.lock.txt /tmp/yarn.lock
-RUN rm -f .env && cp -n /tmp/yarn.lock yarn.lock && yarn install --network-timeout 600000 && REACT_APP_BACKEND_URL= yarn build
+RUN rm -f .env && cp /tmp/yarn.lock yarn.lock && yarn install --frozen-lockfile --non-interactive --network-timeout 600000 && REACT_APP_BACKEND_URL= yarn build
 
 FROM caddy:2-alpine AS web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

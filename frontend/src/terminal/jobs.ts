@@ -37,9 +37,12 @@ export function buildCopy(kind: BuildKind, files: Record<string, string>, keys: 
 export function buildDescription(kind: BuildKind, install: boolean) {
   if (kind === 'apk') return 'Run trusted Gradle or Expo code with access to npm, Google, Maven Central and Gradle plugin servers. Requires the Android image. Debug APKs may need Metro.'
   if (kind === 'install') return 'Install package.json from npm and requirements.txt from PyPI in a disposable job. Download the generated npm lockfile here. Later jobs must install again.'
-  if (!install) return 'Run selected files in a temporary offline container with preinstalled tools only.'
-  const source = kind === 'python' || kind === 'pytest' ? 'Python wheels from PyPI using requirements.txt' :
-    'npm packages with install scripts disabled, using npm ci with a lockfile or npm install without one'
+  if (!install) return kind === 'pytest'
+    ? 'Run selected tests offline with preinstalled pytest. Enable dependency installation if your project imports extra packages.'
+    : 'Run selected files in a temporary offline container with preinstalled tools only.'
+  const source = kind === 'pytest' ? 'pytest and Python wheels from PyPI using requirements.txt'
+    : kind === 'python' ? 'Python wheels from PyPI using requirements.txt'
+    : 'npm packages with install scripts disabled, using npm ci with a lockfile or npm install without one'
   return 'Download ' + source + '. Then run project code offline in the same temporary container.'
 }
 

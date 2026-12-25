@@ -22,8 +22,8 @@ export const androidImage = 'rev9-android:2026-12'
 const seconds = (kind, installs) => kind === 'apk' ? 1200 : installs ? 480 : 180
 const maxAPK = 128 * 1024 * 1024
 
-// Use explicit filenames for dependency-backed test runs. Only these files
-// can be credited to this job during the agent's automatic verification.
+// Use explicit Python filenames even offline: discovery otherwise skips
+// nested test directories without __init__.py. Credit only selected targets.
 export function buildTargets(kind, files) {
   if (!['pytest', 'node', 'python'].includes(kind)) return []
   return files.map(file => file.path).filter(path => {
@@ -32,6 +32,10 @@ export function buildTargets(kind, files) {
     return kind === 'node' ? /^(?:test(?:[._-].*)?|.*[._-](?:test|spec))\.[cm]?js$/i.test(name) :
       /^(?:test.*|.*_test)\.py$/i.test(name)
   })
+}
+
+export function jobTargets(body, socket) {
+  return socket || ['python', 'pytest'].includes(body.kind) ? buildTargets(body.kind, body.files) : []
 }
 
 export function jobArgs(name, kind, socket, targets = []) {
@@ -60,9 +64,11 @@ export function jobArgs(name, kind, socket, targets = []) {
 }
 
 export function buildResult(kind, code, output) {
-  const empty = (kind === 'python' && /^Ran 0 tests? in /m.test(output)) ||
+  const empty = (kind === 'python' && /^Ran 0 tests? in /m.test(output)) || (kind === 'pytest' && code === 5) ||
     (['node', 'test'].includes(kind) && /^(?:#|ℹ) tests 0\s*$/m.test(output))
   if (empty) return { ok: false, output: output + '\nNo tests discovered. Check the selected files.' }
+  if (kind === 'pytest' && code !== 0 && /No module named pytest/.test(output))
+    output += '\nPytest is missing from the workspace image. Rebuild rev9-workspace or install dependencies before running.'
   return { ok: code === 0, output: output || 'Exit code ' + code }
 }
 
@@ -77,7 +83,7 @@ export async function buildJob(body, signal) {
 }
 
 function runContainer(name, body, signal, socket) {
-  const targets = socket ? buildTargets(body.kind, body.files) : []
+  const targets = jobTargets(body, socket)
   const args = jobArgs(name, body.kind, socket, targets)
   return new Promise((resolve, reject) => {
     const child = spawn('docker', args, { env, stdio: ['pipe', 'pipe', 'pipe'] })

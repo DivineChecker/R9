@@ -9,6 +9,8 @@
     "start": "vite",
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build --mode hosted",
+    "prebuild:classic": "node scripts/fetch-python.mjs",
+    "build:classic": "tsc --noEmit && vite build --mode classic",
     "check": "tsc --noEmit",
     "build:static": "tsc --noEmit && vite build",
     "start:weeny": "node server/terminal/server.mjs"

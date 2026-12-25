@@ -30,7 +30,7 @@ createServer(async (incoming, outgoing) => {
     const response = path === '/studio/read' ? await agentRead(request)
       : path === '/api/usage/prices' ? await priceResponse(process.env.COSTPERTOKEN_API_KEY)
       : webRoute(path) ? await relayWeb(request, { client: incoming.headers['x-studio-user'], readPage: readPublicPage })
-        : isProviderPath(path) ? await relayRev9(request) : new Response(null, { status: 404 })
+        : isProviderPath(path) ? await relayRev9(request, undefined, { quickTunnel: process.env.REV9_CF_MODE === 'quick' }) : new Response(null, { status: 404 })
     outgoing.writeHead(response.status, Object.fromEntries(response.headers))
     if (response.body) await pipeline(Readable.fromWeb(response.body), outgoing)
     else outgoing.end()

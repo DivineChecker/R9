@@ -45,13 +45,18 @@ import { Modal } from './common'
 import { ModelPicker, modelTitle, QuickModels } from './Models'
 import { ProviderSettings } from './ProviderSettings'
 import { DRAFT } from '../studio/Landing'
-import { useAutopilotJob } from '../studio/useAutopilotJob'
+import type { useAutopilotJob } from '../studio/useAutopilotJob'
 
 type PromptState = Approval & { id: string; resolve: (answer: boolean) => void }
 
-export function App() {
+const useNoServerJob = () => undefined
+
+export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } = {}) {
+  // The owner-key deployment has no Clerk session or hosted job API.
+  const useJob = useServerJob ?? useNoServerJob
   const [options, setOptions] = useState<ChatOptions>(() => {
-    const saved = getSaved<ChatOptions>(CHAT_OPTIONS_KEY, { mode: 'Autopilot', detail: 'Standard' })
+    const saved = getSaved<ChatOptions>(CHAT_OPTIONS_KEY, { mode: useServerJob ? 'Autopilot' : 'Code', detail: 'Standard' })
+    if (!useServerJob) return saved
     if (getSaved('autopilot-default', false)) return saved
     setSaved('autopilot-default', true)
     return { ...saved, mode: 'Autopilot' }
@@ -94,7 +99,7 @@ export function App() {
   const projectId = useProjects(state => state.active)
   const projects = useProjects(state => state.projects)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const draft = drafts[projectId] ?? sessionStorage.getItem(DRAFT) ?? ''
+  const draft = drafts[projectId] ?? (useServerJob ? sessionStorage.getItem(DRAFT) : null) ?? ''
   const setDraft = (text: string) => setDrafts(current => ({ ...current, [projectId]: text }))
   useEffect(() => {
     setDrafts(current => {
@@ -455,14 +460,14 @@ export function App() {
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  const autopilotJob = useAutopilotJob(() => { sessionStorage.removeItem(DRAFT); setDraft('') })
+  const autopilotJob = useJob(() => { sessionStorage.removeItem(DRAFT); setDraft('') })
   function send(event: FormEvent) {
     event.preventDefault()
-    if (options.mode === 'Autopilot') autopilotJob.start(draft)
+    if (autopilotJob && options.mode === 'Autopilot') autopilotJob.start(draft)
     else void agent()
   }
   const visibleRun = run && (chat.some(message => message.id === run.id) || job === 'autopilot') ? run : null
-  const panel = visibleRun
+  const panel = visibleRun || (!autopilotJob && options.mode === 'Autopilot')
     ? <RunPanel run={visibleRun} busy={!!job} pause={pause} stop={() => void stopRun()} resume={resumeRun}
         storageLost={storageLost} stage={runtime.stage} settings={() => setRunSettings(true)} />
     : null
@@ -580,7 +585,7 @@ export function App() {
           } } }) : saveAutopilot({ config: next })
           if (!saved) notify('Settings are available in this tab only.')
         }} />}
-      {autopilotJob.dialog}
+      {autopilotJob?.dialog}
       {notice && <div className="toast" role="status">{notice}</div>}
       {picker === 'enabled' && <QuickModels trigger={modelTrigger} manager={manager}
         close={() => setPicker(null)} manage={manage} configure={showSettings} />}

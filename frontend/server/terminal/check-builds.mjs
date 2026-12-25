@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { buildJob } from './jobs.mjs'
 
-async function check(kind, project) {
+async function check(kind, project, install = true) {
   const files = Object.entries(project).map(([path, text]) => ({ path, data: Buffer.from(text).toString('base64') }))
-  const job = await buildJob({ kind, install: true, files }, new AbortController().signal)
+  const job = await buildJob({ kind, install, files }, new AbortController().signal)
   assert.ok(job.ok, job.output)
   console.log(kind, 'passed', job.filename ?? '')
   return job
@@ -22,6 +22,14 @@ await check('python', {
   'requirements.txt': 'six==1.17.0',
   'test_install.py': 'import six, unittest\nclass Install(unittest.TestCase):\n    def test_import(self): self.assertEqual(six.__version__, "1.17.0")',
 })
+const nested = {
+  'src/main.py': 'value = 42',
+  'tests/test_smoke.py': 'import unittest\nfrom src.main import value\nclass Nested(unittest.TestCase):\n    def test_value(self): self.assertEqual(value, 42)',
+}
+await check('python', nested, false)
+await check('pytest', nested, false)
+// pytest must be installed in the isolated venv even if requirements.txt does not list it.
+await check('pytest', { ...nested, 'requirements.txt': 'six==1.17.0' })
 if (process.argv.includes('--android')) {
   const apk = await check('apk', {
     'settings.gradle': "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositories { google(); mavenCentral() } }\ninclude ':app'",

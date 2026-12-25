@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates Rev9 Studio on a Debian or Ubuntu VPS. Run it again to update.
 #   curl -fsSL https://raw.githubusercontent.com/DivineChecker/R9/main/install.sh | sudo bash -s -- studio.example.com
-# Options: --port 3020 (serve plain HTTP on this local port, for a proxy you already run)  --settings (enter the keys again)
+# Options: --port 3020 (loopback HTTP for an existing proxy)  --cf (dedicated Quick Tunnel)  --settings (enter the keys again)
 set -euo pipefail
 repo=${REV9_REPO:-https://github.com/DivineChecker/R9}
 branch=${REV9_BRANCH:-main}
@@ -11,10 +11,11 @@ die() { echo "Error: $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 
 main() {
-  local domain='' port='' settings=no
+  local domain='' port='' settings=no cf=''
   while (( $# )); do
     case $1 in
-      --port) shift; port=${1:-} ;;
+      --port) shift; port=${1:-}; [[ -n $port ]] || die '--port requires a number.' ;;
+      --cf) cf=quick ;;
       --settings) settings=yes ;;
       -*) die "Unknown option $1" ;;
       *) domain=${1#https://}; domain=${domain%/} ;;
@@ -27,19 +28,27 @@ main() {
   [[ -f $root/compose.env ]] && load_saved
   domain=${domain:-${SAVED_DOMAIN:-}}
   port=${port:-${SAVED_PORT:-}}
-  [[ $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die 'Give the lowercase domain for the studio, for example: install.sh studio.example.com'
+  cf=${cf:-${SAVED_CF:-}}
+  if [[ $cf == quick ]]; then
+    port=${port:-3020}
+    domain=${domain:-localhost}
+  fi
+  [[ $domain == localhost && $cf == quick || $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die 'Give the lowercase domain for the studio, for example: install.sh studio.example.com'
   [[ -z $port || $port =~ ^[1-9][0-9]{1,4}$ ]] || die '--port needs a number.'
+  [[ -z $port ]] || (( port <= 65534 )) || die '--port must be at most 65534.'
   check_machine "$port"
   need_docker
   collect_settings "$settings"
   fetch_source
-  build_and_start "$domain" "$port"
-  check_site "$domain" "$port"
+  build_and_start "$domain" "$port" "$cf"
+  check_site "$domain" "$port" "$cf"
+  if [[ $cf == quick ]]; then quick_tunnel "$port"; fi
 }
 
 load_saved() {
   SAVED_DOMAIN=$(sed -n 's/^DOMAIN=//p' "$root/compose.env")
   SAVED_PORT=$(sed -n 's/^PORT=//p' "$root/compose.env")
+  SAVED_CF=$(sed -n 's/^CF_MODE=//p' "$root/compose.env")
   OLD_TAG=$(sed -n 's/^TAG=//p' "$root/compose.env")
 }
 
@@ -47,6 +56,13 @@ check_machine() {
   if [[ $(uname -m) == x86_64 ]] && ! grep -qw avx /proc/cpuinfo; then die 'This processor lacks AVX, which MongoDB 7 needs. Pick another VPS type.'; fi
   (( $(awk '/MemTotal|SwapTotal/ {s += $2} END {print s}' /proc/meminfo) > 3500000 )) || die 'At least 4 GB of memory and swap together is needed.'
   (( $(df -Pk "$root" | awk 'NR == 2 {print $4}') > 12000000 )) || die 'At least 12 GB of free disk space is needed.'
+  if [[ -n $1 && ( -z ${OLD_TAG:-} || $1 != "${SAVED_PORT:-}" ) ]]; then
+    for p in "$1" "$(( $1 + 1 ))"; do
+      if [[ -n $(ss -H -lnt "sport = :$p") ]]; then
+        die "Loopback port $p is already in use. Choose a free --port (the following port must also be free)."
+      fi
+    done
+  fi
   if [[ -z $1 && -z ${OLD_TAG:-} ]]; then
     for p in 80 443; do
       if [[ -n $(ss -H -lnt "sport = :$p") ]]; then
@@ -106,12 +122,15 @@ fetch_source() {
   local here=''
   [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]] && here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   rm -rf "$root/source.new"
-  if [[ -n $here && -f $here/deploy/compose.yml ]]; then
+  if [[ -n $here && -f $here/deploy/compose.yml ]] && git -C "$here" cat-file -e HEAD:deploy/compose.yml 2>/dev/null; then
+    SOURCE_REVISION=$(git -C "$here" rev-parse --verify HEAD)
     install -d "$root/source.new"
-    tar -C "$here" --exclude=node_modules --exclude=.git --exclude='.env' -cf - install.sh deploy backend frontend | tar -C "$root/source.new" -xf -
+    # Only the committed source is deployed and copied into the build context.
+    git -C "$here" archive "$SOURCE_REVISION" install.sh deploy backend frontend | tar -C "$root/source.new" -xf -
   else
     say "Downloading $repo"
     git clone -q --depth 1 --branch "$branch" "$repo" "$root/source.new"
+    SOURCE_REVISION=$(git -C "$root/source.new" rev-parse --verify HEAD)
   fi
   [[ -f $root/source.new/deploy/compose.yml ]] || die "$repo ($branch) does not contain this version of Rev9 Studio yet. Push it there first, or set REV9_REPO."
 }
@@ -127,7 +146,7 @@ build_and_start() {
   password=${password:-$(openssl rand -hex 24)}
   if [[ -n $2 ]]; then address=:80; http=127.0.0.1:$2; https=127.0.0.1:$(( $2 + 1 )); else address=$1; http=80; https=443; fi
   if [[ -f $root/compose.env ]]; then cp -p "$root/compose.env" "$root/compose.env.old"; fi
-  (umask 077; printf '%s\n' "TAG=$tag" "DOMAIN=$1" "PORT=$2" "SITE_ADDRESS=$address" "HTTP_BIND=$http" "HTTPS_BIND=$https" "MONGO_PASSWORD=$password" > "$root/compose.env")
+  (umask 077; printf '%s\n' "TAG=$tag" "REV9_RELEASE=$SOURCE_REVISION" "DOMAIN=$1" "PORT=$2" "CF_MODE=$3" "SITE_ADDRESS=$address" "HTTP_BIND=$http" "HTTPS_BIND=$https" "MONGO_PASSWORD=$password" > "$root/compose.env")
   say 'Starting'
   if ! compose "$root/source.new" up -d --wait --wait-timeout 240; then
     compose "$root/source.new" logs --tail 40 api || true
@@ -149,16 +168,45 @@ check_site() {
   local url="https://$1/api/health" to=(--resolve "$1:443:127.0.0.1")
   if [[ -n $2 ]]; then url="http://127.0.0.1:$2/api/health"; to=(); fi
   for _ in {1..30}; do
-    if curl -fsS -m 5 "${to[@]}" "$url" >/dev/null 2>&1; then
-      say "Rev9 Studio is running at https://$1"
-      if [[ -n $2 ]]; then echo "Forward https://$1 to 127.0.0.1:$2 in your proxy, with streaming on."; fi
+    if curl -fsS -m 5 "${to[@]}" "$url" 2>/dev/null | grep -q '"edition":"hosted"'; then
+      if [[ -n $2 ]]; then
+        say "Hosted Rev9 Studio is healthy at http://127.0.0.1:$2/api/health"
+        if [[ $3 != quick ]]; then echo "Forward https://$1 to 127.0.0.1:$2 in your proxy, with streaming on."; fi
+      else say "Rev9 Studio is running at https://$1"; fi
       echo "Sign up with your owner email. Keep a private copy of $config/app.env: without its encryption key, saved AI keys cannot be read."
       return
     fi
     sleep 3
   done
+  [[ -z $2 ]] || die "Hosted health check failed on port $2. Check docker compose -p rev9-studio logs web api."
   echo "Rev9 Studio is running, but https://$1 has no certificate yet. Point the domain's DNS at this server and allow ports 80 and 443; the certificate then arrives by itself."
   echo "Check with: docker compose -p rev9-studio logs web"
 }
 
-main "$@"
+# A separate tunnel avoids stopping the classic Studio or its existing connector.
+quick_tunnel() {
+  local port=$1 name=rev9-studio-tunnel image=cloudflare/cloudflared:latest url actual
+  if docker container inspect "$name" >/dev/null 2>&1; then
+    actual=$(docker inspect --format '{{index .Config.Labels "dev.rev9.studio.port"}}' "$name")
+    [[ $actual == "$port" ]] || die "The hosted tunnel is configured for another port. Keep its port or remove only the old $name container before retrying."
+    docker start "$name" >/dev/null
+  else
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+    docker run -d --name "$name" --label "dev.rev9.studio.port=$port" --restart unless-stopped \
+      --network host --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges \
+      "$image" tunnel --no-autoupdate --metrics 127.0.0.1:0 --url "http://127.0.0.1:$port" >/dev/null
+  fi
+  for _ in {1..45}; do
+    url=$(docker logs "$name" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 || true)
+    if [[ -n $url ]] && curl -fsS --max-time 5 "$url/api/health" 2>/dev/null | grep -q '"edition":"hosted"'; then
+      say "Hosted Rev9 Studio: $url"
+      echo "Quick Tunnel URLs can change when the connector restarts. For permanent access, use a named tunnel with --port $port."
+      return
+    fi
+    sleep 2
+  done
+  die "Hosted Studio is healthy locally, but the Quick Tunnel is unavailable. Check docker logs $name."
+}
+
+# Source functions for the installer regression tests without running the installer.
+if [[ -z ${BASH_SOURCE[0]:-} || ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

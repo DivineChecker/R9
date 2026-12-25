@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -38,7 +39,7 @@ app = FastAPI(title="Rev9 Studio", lifespan=lifespan)
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True}
+    return {"ok": True, "edition": "hosted", "release": os.environ.get("REV9_RELEASE", "unknown")}
 
 
 app.include_router(clerk_router)
