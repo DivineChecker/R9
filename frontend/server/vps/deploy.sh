@@ -96,14 +96,17 @@ docker build -t rev9-workspace:2026-12 server/terminal
 
 # Build only committed sources, in an isolated container without the Docker socket.
 # Ship the same Node binary to the host so systemd needs no global npm or nvm.
+repo=$(git rev-parse --show-toplevel)
+revision=$(git -C "$repo" rev-parse --verify HEAD)
 release=$(mktemp -d "$root/release.XXXXXXXX")
 chown rev9:rev9 "$release"
-git show HEAD:deploy/frontend.lock.txt > "$release/yarn.lock"
+git -C "$repo" show "$revision:deploy/frontend.lock.txt" > "$release/yarn.lock"
 chown rev9:rev9 "$release/yarn.lock"
-git archive HEAD:frontend | docker run --rm -i --user "$(id -u rev9):$(id -g rev9)" \
+bash server/vps/archive-frontend.sh "$revision" | docker run --rm -i --user "$(id -u rev9):$(id -g rev9)" \
   -e HOME=/tmp --mount "type=bind,source=$release,target=/build" -w /build \
   rev9-workspace:2026-12 sh -ec '
     tar -xf -
+    test -s package.json && test -s yarn.lock || { echo "Frontend archive is missing package.json or yarn.lock." >&2; exit 1; }
     yarn install --frozen-lockfile --non-interactive --network-timeout 600000
     yarn build:classic
     cp /usr/local/bin/node ./node

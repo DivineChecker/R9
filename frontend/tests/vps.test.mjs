@@ -3,12 +3,27 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { createServer, request } from 'node:http'
 import { vpsAuth } from '../server/vps/auth.mjs'
 import { attachTerminal, terminalRoute } from '../server/terminal/service.mjs'
 
 const key = randomBytes(32).toString('hex')
 const hash = createHash('sha256').update(key).digest('hex')
+
+test('standalone installer exports package.json at the archive root when invoked inside frontend', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rev9-release-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const archive = resolve('server/vps/archive-frontend.sh')
+  const result = spawnSync('bash', ['-o', 'pipefail', '-c', 'bash "$1" HEAD | tar -xf - -C "$2"', 'archive-test', archive, dir], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name, 'rev9-studio')
+  assert.ok(existsSync(join(dir, 'src/main.tsx')))
+  assert.ok(existsSync(join(dir, 'server/terminal/server.mjs')))
+  assert.equal(existsSync(join(dir, 'frontend/package.json')), false)
+})
 
 test('VPS requires a configured key and accepts HTTP only for the dedicated localhost tunnel', () => {
   assert.throws(() => vpsAuth('https://studio.example.org', ''))
