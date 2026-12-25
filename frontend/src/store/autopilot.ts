@@ -22,9 +22,12 @@ const defaults = { config: defaultConfig, run: null }
 const globalSettings = () => getSaved<{ config: RunConfig; run: AutoRun | null }>(key, defaults)
 // Build trust belongs to this account and project, never to shared run defaults
 // or an imported chat. Read it again on resume so revocation takes effect.
-const buildKey = (id: string) => key + ':builds:' + id
-export function buildPolicy(id: string): BuildPolicy {
-  const saved = getSaved<unknown>(buildKey(id), 'ask')
+const legacyBuildKey = (id: string) => key + ':builds:' + id
+const buildKey = (id: string) => key + ':project-builds:' + id
+export function buildPolicy(id: string, mode: 'Code' | 'Autopilot' = 'Code'): BuildPolicy {
+  // Existing approvals only covered Autopilot. Extend them to Code only by explicit choice.
+  const legacy = mode === 'Autopilot' ? getSaved<unknown>(legacyBuildKey(id), 'ask') : 'ask'
+  const saved = getSaved<unknown>(buildKey(id), legacy)
   return saved === 'status' || saved === 'logs' ? saved : 'ask'
 }
 export const saveBuildPolicy = (id: string, policy: BuildPolicy) => setSaved(buildKey(id), policy)
@@ -56,6 +59,7 @@ export function activateAutopilot(id: string) {
 export function forgetAutopilot(id: string) {
   try {
     localStorage.removeItem(accountKey(buildKey(id)))
+    localStorage.removeItem(accountKey(legacyBuildKey(id)))
     if (id === FIRST_PROJECT) setSaved(key, { ...globalSettings(), run: null })
     else localStorage.removeItem(accountKey(runKey(id)))
   } catch { /* The removed project's ID won't be reused. */ }

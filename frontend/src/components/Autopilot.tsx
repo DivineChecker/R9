@@ -9,10 +9,10 @@ import type { BuildPolicy } from '../agent/types'
 import { account } from '../store/storage'
 
 export function RunSettings({ config, save, close, autopilot, builds }: {
-  config: RunConfig; builds?: BuildPolicy; save: (config: RunConfig, policy?: BuildPolicy) => void; close: () => void; autopilot: boolean
+  config: RunConfig; builds?: { code: BuildPolicy; autopilot: BuildPolicy }; save: (config: RunConfig, policy?: BuildPolicy) => void; close: () => void; autopilot: boolean
 }) {
   const [draft, setDraft] = useState(config)
-  const [policy, setPolicy] = useState(builds)
+  const [policy, setPolicy] = useState(builds?.code === builds?.autopilot ? builds?.code : undefined)
   return <Modal title={autopilot ? 'Autopilot settings' : 'Run limits'} close={close}>
     <form onSubmit={event => { event.preventDefault(); save(draft, policy); close() }}>
       <div className="autopilot-limits">
@@ -32,15 +32,16 @@ export function RunSettings({ config, save, close, autopilot, builds }: {
           onChange={event => setDraft({ ...draft, spendLimit: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
       </label>
       <p className="modal-copy">Code and Autopilot count tokens and estimated costs across retries and resumes. With a spending limit, they pause before requests that would exceed it or lack a price. Actual billing may differ. Activity resets the idle timer.</p>
-      {policy && <>
-        <label className="form-label">Autopilot builds in this project
-          <select value={policy} onChange={event => setPolicy(event.target.value as BuildPolicy)}>
-            <option value="ask">Ask before each build</option>
+      {builds && <>
+        <label className="form-label">Builds and tests in this project
+          <select value={policy ?? ''} onChange={event => setPolicy(event.target.value as BuildPolicy)}>
+            {builds.code !== builds.autopilot && <option value="" disabled>Automatic in Autopilot only · {builds.autopilot === 'logs' ? 'share redacted logs' : 'keep logs private'}</option>}
+            <option value="ask">Ask before a new build or test</option>
             <option value="status">Run automatically · keep logs private</option>
             <option value="logs">Run automatically · share redacted logs</option>
           </select>
         </label>
-        <p className="modal-copy">Only enable automatic builds for trusted projects. Autopilot can upload selected files to your server and run project code{account === 'owner' ? ', install dependencies and build APKs using allowed registries' : ' in offline containers'}. The model gets results and download details. Shared logs may contain sensitive data.</p>
+        <p className="modal-copy">Your selection applies to Code and Autopilot on the next task or resume. Automatic builds upload selected files and run project code on your server{account === 'owner' ? ', including package downloads and Android builds' : ' in offline containers'}. Use only for trusted projects. Redacted logs may still contain sensitive data.</p>
       </>}
       {autopilot && <>
         <label className="form-label">Concurrent subagents

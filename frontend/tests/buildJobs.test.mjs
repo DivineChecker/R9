@@ -113,7 +113,8 @@ test('agent needs approval and credits only explicitly tested files on the same 
   assert.equal(calls.length, 0)
   const result = await run(true)
   assert.ok(!result.is_error, result.content)
-  assert.deepEqual(approvals, ['Allow package downloads for this job?', 'Allow package downloads for this job?', 'Share build output?'])
+  assert.deepEqual(approvals, ['Allow package downloads for this job?', 'Allow package downloads for this job?'])
+  assert.equal(JSON.parse(result.content).output, undefined)
   assert.equal(calls[1].install, true)
   assert.deepEqual(calls[1].files.map(file => file.path), ['package.json','test.js'])
   assert.equal((await verifier.verify()).status, 'passed')
@@ -138,8 +139,8 @@ function autoBuild(t, buildPolicy, approve, status = 'passed') {
     return Response.json({ id: 'job' })
   })
   const session = () => createToolSession(toolsForMode('Autopilot'), new AbortController().signal, approve, 0, {
-    buildPolicy, allowDelete: false, onExecution() {},
-  }, undefined, undefined, ['sample-private-key'])
+    allowDelete: false, onExecution() {},
+  }, undefined, undefined, ['sample-private-key'], undefined, buildPolicy)
   return { requests, session }
 }
 
@@ -207,12 +208,18 @@ test('only the selected project remembers automatic build permission and deletio
     removeItem: key => data.delete(key),
   }
   const { buildPolicy, saveBuildPolicy, forgetAutopilot } = await import('../src/store/autopilot.ts')
-  assert.equal(buildPolicy('a'), 'ask')
+  data.set('rev9-studio-autopilot-v1:builds:a', JSON.stringify('logs'))
+  assert.equal(buildPolicy('a', 'Code'), 'ask')
+  assert.equal(buildPolicy('a', 'Autopilot'), 'logs')
+  assert.equal(saveBuildPolicy('a', 'ask'), true)
+  assert.equal(buildPolicy('a', 'Autopilot'), 'ask')
   assert.equal(saveBuildPolicy('a', 'logs'), true)
+  assert.equal(buildPolicy('a', 'Autopilot'), 'logs')
   assert.equal(buildPolicy('a'), 'logs')
   assert.equal(buildPolicy('b'), 'ask')
   forgetAutopilot('a')
   assert.equal(buildPolicy('a'), 'ask')
+  assert.equal(buildPolicy('a', 'Autopilot'), 'ask')
 })
 
 test('approval resolves immediately in activity and live build progress replaces one timer row', async t => {
@@ -249,4 +256,87 @@ test('a build service error clears the starting state after approval', async t =
   assert.ok(result.is_error)
   assert.match(result.content, /Session expired/)
   assert.equal(useRuntime.getState().stage, 'Build status unavailable')
+})
+
+test('Code combines download and log consent, and reuses it only for the approved task and scope', async t => {
+  const calls = []
+  const prompts = []
+  const files = { 'requirements.txt': 'requests==2.32.4', 'tests/test_main.py': 'pass', 'extra.py': '' }
+  useWorkspace.setState({ files })
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/jobs/start')) calls.push(JSON.parse(options.body))
+    if (url.endsWith('/jobs')) return Response.json({ jobs: [{
+      id: 'job', status: 'failed', output: '1 failed, 9 passed. Key fixture-secret',
+    }] })
+    return Response.json({ id: 'job' })
+  })
+  const job = { id: 'test', name: 'runBuild', input: {
+    kind: 'pytest', paths: ['requirements.txt', 'tests/test_main.py'], install: true,
+  } }
+  const session = () => createToolSession(toolsForMode('Code'), new AbortController().signal, async approval => {
+    prompts.push(approval.title)
+    approval.onBuildApproval(true, true)
+    return prompts.length === 1
+  }, 2, undefined, undefined, undefined, ['fixture-secret'])
+  const agent = session()
+  const first = await agent.toolCall(job)
+  assert.equal(first.is_error, true)
+  assert.equal(JSON.parse(first.content).output, '1 failed, 9 passed. Key [redacted]')
+  useWorkspace.setState({ files: { ...files, 'tests/test_main.py': 'assert True' } })
+  const again = await agent.toolCall({ ...job, input: { ...job.input, paths: [...job.input.paths].reverse() } })
+  assert.equal(again.content, first.content)
+  assert.deepEqual(prompts, ['Allow package downloads for this job?'])
+  assert.equal(calls.length, 2)
+  const changed = { ...job, input: { ...job.input, paths: [...job.input.paths, 'extra.py'] } }
+  await agent.toolCall(changed)
+  await agent.toolCall(changed)
+  assert.equal(prompts.length, 2)
+  await agent.toolCall({ ...job, input: { ...job.input, install: false } })
+  await session().toolCall(job)
+  assert.equal(prompts.length, 4)
+  assert.equal(calls.length, 2)
+})
+
+test('Code can approve once without authorizing retries or sharing logs through model arguments', async t => {
+  const { requests } = autoBuild(t, 'ask', async () => false)
+  let count = 0
+  const session = createToolSession(toolsForMode('Code'), new AbortController().signal, async approval => {
+    count++
+    approval.onBuildApproval(false, false)
+    return true
+  }, 2)
+  for (let i = 0; i < 2; i++) {
+    const result = await session.toolCall({ ...apk, input: { ...apk.input, buildPolicy: 'logs', retry: true } })
+    assert.equal(JSON.parse(result.content).output, undefined)
+    assert.match(result.content, /app-debug.apk/)
+  }
+  assert.equal(requests.length, 2)
+  assert.equal(count, 2)
+})
+
+test('Code loop applies the project policy to builds and still asks before deletion', async t => {
+  const { runAgent } = await import('../src/agent/loop.ts')
+  const { requests } = autoBuild(t, 'ask', async () => false)
+  const prompts = []
+  for (const policy of ['status', 'logs']) {
+    const streamId = 'answer-' + policy
+    useWorkspace.setState({ chat: [{ id: 'goal', role: 'user', text: 'Build' }, { id: streamId, role: 'assistant', text: '' }], summarized: 0 })
+    let round = 0
+    const router = { retries: 0, async request(_, payload, stream) {
+      if (++round === 1) return { stopReason: 'tool_calls', blocks: [
+        { ...apk, type: 'tool_use' },
+        { id: 'del', type: 'tool_use', name: 'deleteFile', input: { path: 'app/index.js' } },
+      ] }
+      const results = payload.messages.at(-1).content
+      assert.equal(JSON.parse(results[0].content).output, policy === 'logs' ? 'Build log contains [redacted]' : undefined)
+      assert.equal(results[1].is_error, true)
+      stream('Done')
+      return { stopReason: 'stop', blocks: [{ type: 'text', text: 'Done' }] }
+    } }
+    await runAgent({ mode: 'Code', detail: 'Standard' }, router, 'Build', new AbortController().signal,
+      async approval => { prompts.push(approval.title); return false }, streamId, undefined, undefined, false,
+      ['sample-private-key'], undefined, undefined, { interval: 18, goalId: 'goal', buildPolicy: policy })
+  }
+  assert.deepEqual(prompts, ['Delete workspace file', 'Delete workspace file'])
+  assert.equal(requests.length, 2)
 })

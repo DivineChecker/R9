@@ -379,7 +379,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       }
 
       if (isAuto) {
-        const outcome = await runAutopilot({ goal: text, buildPolicy: buildPolicy(projectId), router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
+        const outcome = await runAutopilot({ goal: text, buildPolicy: buildPolicy(projectId, 'Autopilot'), router, signal: controller.signal, approve: queuedApproval, get: live, openAgentRouter,
           update: progress => { updateRun(streamId, progress) }, keys, web, artifacts: documents, updates: activity?.updates })
         clearInterval(ticker)
         idle.stop()
@@ -394,7 +394,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       } else {
         await runAgent(activeOptions, router, text, controller.signal, taskApproval, streamId, web, documents,
           !!continuation && !codeResume, keys, undefined, activity?.updates,
-          coding ? { interval: limits.rounds, usage: () => ordinaryUsage, goalId, resume: codeResume } : undefined)
+          coding ? { buildPolicy: buildPolicy(projectId, 'Code'), interval: limits.rounds, usage: () => ordinaryUsage, goalId, resume: codeResume } : undefined)
       }
     } catch (error) {
       const cause = controller.signal.aborted ? controller.signal.reason : error
@@ -574,7 +574,8 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
           <span>{modelTitle(allModels(connection.prefs).find(model => model.id === connection.model) ?? { id: connection.model }) || 'Choose model'}</span><ChevronDown size={16} />
         </button>} />
       {runSettings && <RunSettings key={projectId}
-        builds={account && (run?.status === 'paused' || options.mode === 'Autopilot') ? buildPolicy(projectId) : undefined}
+        builds={account && (run?.status === 'paused' || options.mode === 'Autopilot' || options.mode === 'Code')
+          ? { code: buildPolicy(projectId, 'Code'), autopilot: buildPolicy(projectId, 'Autopilot') } : undefined}
         config={run?.status === 'paused' ? run.config : config}
         autopilot={run?.status !== 'paused' && options.mode === 'Autopilot'} close={() => setRunSettings(false)}
         save={(next, policy) => {
@@ -652,9 +653,9 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
           approval.resolve(true)
         }}>
           {approval.onBuildApproval && <>
-            <label className="check-label"><input type="checkbox" name="retry" />Allow retries with these file paths until this task pauses or ends, including after edits</label>
+            <label className="check-label"><input type="checkbox" name="retry" defaultChecked />Allow retries for this build and these files after edits until the task pauses or ends</label>
             <label className="check-label"><input type="checkbox" name="logs" />Share redacted build logs with the model</label>
-            <p className="modal-copy">The model gets the result and download details either way. Shared logs can contain sensitive data. For unattended builds, use Autopilot settings.</p>
+            <p className="modal-copy">The model always gets the result and download details. Redacted logs may still contain sensitive data. Change automatic builds in Run limits.</p>
           </>}
           <div className="modal-actions approval-actions">
             {job === 'autopilot' && <>

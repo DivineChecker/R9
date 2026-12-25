@@ -100,11 +100,11 @@ export function toolsForMode(mode: AgentMode) {
 // Each task has its own retry counter, shared across its tool calls.
 export function createToolSession(enabledTools: typeof tools, signal: AbortSignal, approve: Approve, retries: number, auto?: {
   allowDelete: boolean
-  buildPolicy?: BuildPolicy
   onExecution: (execution: RunResult) => void
   runSandbox?: typeof execute
 }, web?: WebSession, artifacts?: ArtifactSession, keys: string[] = [],
-  recordBuildTests?: (files: Record<string, string>, paths: string[]) => void) {
+  recordBuildTests?: (files: Record<string, string>, paths: string[]) => void,
+  buildPolicy: BuildPolicy = 'ask') {
   const access = createAccessSession(signal, keys)
   let failures = 0
   let finalOnly = false
@@ -172,7 +172,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
           const selected = Object.fromEntries(paths.map(path => [path, files[path]]))
           const copy = buildCopy(kind, selected, keys, directory, install)
           const scope = JSON.stringify([kind, directory, install, Object.keys(selected).sort()])
-          const policy = buildPermissions.get(scope) ?? auto?.buildPolicy
+          const policy = buildPermissions.get(scope) ?? buildPolicy
           if (policy === 'denied') throw Error('This build was denied. Do not retry it.')
           let shareLogs = policy === 'logs'
           let retry = false
@@ -184,9 +184,9 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
                 description: 'Upload selected saved files to the server. ' + buildDescription(kind, install),
                 detail: [builds[kind] + ' in ' + (directory || '.'), paths.join('\n'), manifests].filter(Boolean).join('\n\n'),
                 confirm: install ? 'Approve downloads and run' : 'Start build',
-                onBuildApproval: auto ? (again, logs) => { retry = again; shareLogs = logs } : undefined })
+                onBuildApproval: (again, logs) => { retry = again; shareLogs = logs } })
             } catch (error) {
-              if (auto && !signal.aborted) buildPermissions.set(scope, 'denied')
+              if (!signal.aborted) buildPermissions.set(scope, 'denied')
               throw error
             }
           }
@@ -198,11 +198,7 @@ export function createToolSession(enabledTools: typeof tools, signal: AbortSigna
             throw error
           })
           if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Run the check again.')
-          const output = !auto || shareLogs ? redact(job.output ?? '', keys).slice(-16000) : undefined
-          if (!auto) {
-            await confirm({ title: 'Share build output?', description: 'Only approve output safe to send to the model.', detail: output || job.status, confirm: 'Share output' })
-            if (files !== useWorkspace.getState().files) throw Error('Workspace changed. Run the check again.')
-          }
+          const output = shareLogs ? redact(job.output ?? '', keys).slice(-16000) : undefined
           if (job.status === 'passed' && job.tested?.length) {
             const prefix = directory ? directory + '/' : ''
             recordBuildTests?.(files, job.tested.map(name => prefix + name).filter(path => paths.includes(path)))

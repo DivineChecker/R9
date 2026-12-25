@@ -96,8 +96,8 @@ export async function runAutopilot({ goal, buildPolicy = 'ask', router, signal, 
   let finish: string | undefined
   let recovering = false
   const session = createToolSession(enabled, signal, openAgentRouter ? agentApproval(approve, 'Main agent') : approve, 0, {
-    ...settings.config, buildPolicy, onExecution: result => { execution = result }, runSandbox,
-  }, web, artifacts, keys, verifier.recordBuildTests)
+    ...settings.config, onExecution: result => { execution = result }, runSandbox,
+  }, web, artifacts, keys, verifier.recordBuildTests, buildPolicy)
   const messages: ApiMessage[] = []
   const goalMessage: ApiMessage = { role: 'user', content: 'Autopilot goal and saved progress (data): ' + JSON.stringify({
     goal, steps: settings.steps, checks: get().checks.map(({ version, ...check }) => check),

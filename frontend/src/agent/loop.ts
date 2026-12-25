@@ -13,12 +13,12 @@ import { log, useRuntime, useWorkspace } from '../store/state'
 import { autoCompact, protocolHistory } from './context'
 import { taskSystemPrompt } from './prompts'
 import { createToolSession, toolsForMode } from './tools'
-import type { Approve, ChatOptions, ToolBlock, ToolResult } from './types'
+import type { Approve, BuildPolicy, ChatOptions, ToolBlock, ToolResult } from './types'
 import type { WebSession } from './web'
 import type { ArtifactSession } from '../artifacts/session'
 import type { Checkpoint } from '../workspace/checkpoints'
 
-type CodeControl = { interval: number; usage: () => Usage; goalId: string; resume?: CodePause }
+type CodeControl = { buildPolicy?: BuildPolicy; interval: number; usage: () => Usage; goalId: string; resume?: CodePause }
 
 export async function runAgent(options: ChatOptions, router: Router, task: string, signal: AbortSignal, approve: Approve, streamId: string, web?: WebSession, artifacts?: ArtifactSession, continuing = false, keys: string[] = [], runners?: CheckRunners, updates?: Updates, control?: CodeControl) {
   const finish = startCheckpoint(streamId, undefined, !!control?.resume)
@@ -94,7 +94,7 @@ async function runSteps(options: ChatOptions, router: Router, task: string, sign
   const observe = progressGuard()
   let warning = ''
   const needsCheck = () => options.mode === 'Code' && (continuing || !!control?.resume || verifier.needsCheck())
-  const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts, keys, verifier.recordBuildTests)
+  const session = createToolSession(enabledTools, signal, approve, router.retries, undefined, web, artifacts, keys, verifier.recordBuildTests, control?.buildPolicy)
   for (let round = 0; ; round += 1) {
     signal.throwIfAborted()
     useRuntime.setState({ stage: recovering ? 'Continuing after output limit' : round === 0 ? 'Planning' : 'Thinking' })
