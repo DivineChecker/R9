@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the Classic workspace cleanup, mode menu, left-rail links/drafts, sidebar Autopilot jobs, project tabs, 390px responsive layout, Owner settings persistence, member-create 503 and GET /api/projects/{id}/code/export. Backend: member 503 reproduced (after temporarily activating member in DB); export 200 for owner / 401 no token / 403 for other members. Frontend: signed-in / renders Classic with 'What are we building?', mode-button, goal-input/send; /classic redirects to /; the old 'What should we build?' landing is absent; mode menu switches Autopilot/Code/Ask/Plan and the home-model picker shows only for non-Autopilot modes; owner-link, settings-link and the account button render inside Classic (st-classic wrapper remains after /settings and /owner); a typed draft is preserved when returning via the Chats rail button; sidebar lists both Autopilot jobs with job-link-<id>; opening a job shows Preview/Tests/Code/Terminal/Versions/Publish/Settings and the live preview iframe; at 390px, /, /settings, /owner and /p/<id> have NO horizontal overflow (docW==winW==390) and show-chat-button/show-app-button toggle correctly; Owner page setting-run_hours=4 and setting-run_token_limit=20000000 persist across reload (confirmed via DB: service doc run_hours=4.0, run_token_limit=20000000). ONE UI issue found at 390px home: the chat-controls wrap and the send button lands in a second row aligned LEFT, not at the right edge of the chat box as the brief requires.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "pre-existing test fixture", "issue": "14 pre-existing tests in /app/backend/tests/backend_test.py and tests/test_replay_and_web.py fail because a REAL admin (stillcxr@gmail.com) now exists in the DB alongside the test owner: only_admin_cannot_be_demoted/suspended now return 200/403 instead of 409 (there are two admins, so the demotion check passes); test_admin_me sees role flip to 'member' mid-run because test_only_admin_cannot_be_demoted actually demotes the test owner; test_state/test_list_projects_owner refer to an older project id not present anymore. These are TEST fixtures, not code regressions - the code paths they protect are correct. Fresh ad-hoc checks confirmed: member create -> 503 with the expected message, waiting user -> 403, non-owner -> 403/404 on owner routes, GET /code/export -> 200 for owner / 401 no token / 403 for other authenticated users."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChatHome composer", "issue": "At 390px the .chat-controls row wraps and the send button (data-testid=goal-send-button) drops to a new row aligned LEFT instead of remaining at the right edge of the chat box. Brief requires 'the send button sits at the right edge of the box'. Measured: chat-box right=375 but send-right=119 (gap=256px). The mode-anchor + effort/preferences keep the right side; the submit button alone wraps below.", "selector": "[data-testid=goal-send-button] inside .chat-box .chat-controls", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home at 390px", "issues": ["chat-controls wraps into two rows with send on new left-aligned row"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_replay_and_web.py",
+    "/app/test_reports/pytest/iter3.xml"
+  ],
+  "action_items": [
+    "Fix 390px composer layout so the goal-send-button stays at the right edge of .chat-box (likely flex-wrap/justify-content on .chat-controls or minimum width on .chat-controls-end).",
+    "Optional: update /app/backend/tests/backend_test.py so the demote/suspend 'only admin' tests either seed-isolate by env or detect multiple admins and skip; and update test_state/test_list_projects_owner to reference an owner project that exists."
+  ],
+  "critical_code_review_comments": [
+    "Routes.tsx: the Classic lazy chunk now wraps all authenticated routes (/, /p/:id, /settings, /owner, /p/:id/replay/:runId) under one Suspense boundary -- good, this is what lets the chat keep running when settings/owner pages open as sub-routes. Classic.tsx is correctly rendering <App /> inside <WorkspaceBoot>.",
+    "ChatHome.tsx renders <Outlet/> inside .st-pane when `useLocation().pathname !== '/'` AND hides .studio-main via style display:none. This preserves the workspace instance, as intended. Confirmed by draft persistence across /settings round-trip.",
+    "Mode button: EffortPicker is rendered only when !auto, matching the brief (Autopilot hides the model picker; other modes show it). Good.",
+    "useAutopilotJob.tsx: before creating a project it calls api.send POST /projects and on any later failure deletes the project (good). It never reveals internals; name derived from the first line of the goal.",
+    "projects.py code_export limits files to 500 and 8MB with a clear 413 error -- good. Dependency `owned` means non-owner always 404/403 (verified).",
+    "Pre-existing: backend_test.py hard-codes OWNER_UID expecting there is a SINGLE admin. Since a REAL owner exists now, several 'only admin' assertions are brittle; see action_items."
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "Ad-hoc checks for the review's new API surface: 4/4 passed. Pre-existing suite: 22 passed, 14 failed (owner fixture collisions with real admin), 1 skipped.",
+    "frontend": "Review features: 10/11 checks passed. 1 responsive layout issue (390px send button not at right edge)."
+  },
+  "test_credentials": "/app/memory/test_credentials.md (owner/member/other +clerk_test@example.com). Tokens: python3 /app/tests/clerk_session.py <name> [ticket].",
+  "seed_data_creation": "Temporarily toggled DB flags for tests only: (a) member+clerk_test status waiting->active->waiting->active (final: active, matches credentials note 'active (invited)'); (b) owner+clerk_test role member->admin for admin UI checks; reverted to member after tests. Real owner stillcxr@gmail.com untouched. No new projects/replays/invites/secrets were created. The two finished autopilot jobs (/tmp/pid, /tmp/pid2) are left in place.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "On this preview there are TWO admin accounts: the REAL owner stillcxr@gmail.com (never touch) and the test owner+clerk_test. members.py does NOT force-reset role on sign-in; it DOES auto-activate waiting users if an invite exists or signup_mode==open (verified). To test owner UI, PATCH the test owner's role to 'admin' in the users collection before capturing a ticket; revert after. Owner page test ids: setting-run_hours, setting-run_token_limit, save-settings-button. The old 'What should we build?' Landing is now only used for signed-out root; Landing.tsx is still imported for the DRAFT key -- fine. Project page tabs are text buttons (not data-testid) and match brief exactly: Preview/Tests/Code/Terminal/Versions/Publish/Settings. show-chat-button / show-app-button render only at narrow widths on /p/:id. Preview iframe loads the live app successfully.",
+  "rca of the issue": "390px send button placement: .chat-controls uses flex layout with .chat-controls-start (plus + mode + effort) and .chat-controls-end (preferences + send). On 390px the start row's contents are wide enough that .chat-controls-end wraps below AND loses right-alignment, so the send button ends up at the left of the second line instead of pinned right. Candidate fix: add `justify-content: space-between; flex-wrap: wrap;` on .chat-controls plus `margin-left: auto;` on .chat-controls-end (or wrap the start row with min-width: 100% at <420px)."
+}

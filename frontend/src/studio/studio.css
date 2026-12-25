@@ -214,4 +214,5 @@ details[open] .st-chevron { transform: rotate(90deg); }
   .rp-final .rp-words { align-self: start; padding: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .rp-stage, .rp-words li { animation: none; } }
-.chat-controls-end { margin-left: auto; }
+.chat-controls:has(> .chat-controls-end > .chat-submit:only-child) { display: flex; flex-wrap: nowrap; }
+.chat-controls-end:has(> .chat-submit:only-child) { width: auto; margin-left: auto; }

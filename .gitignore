@@ -86,3 +86,9 @@ android-sdk/
 
 frontend/build/
 frontend/dist/
+.env
+.env.*
+*.env
+credentials.json
+*.key
+.credentials

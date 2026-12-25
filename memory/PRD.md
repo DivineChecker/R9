@@ -13,7 +13,7 @@
 - Publish, update, rollback, offline, owner take-down, private settings.
 - Images, PDF, XLSX, CSV, text; memory across projects; Ask mode; encrypted or tab-only AI keys; backup connections.
 - Owner page: customers, limits, suspension, cost estimate and ceiling, published apps.
-- R9 classic workspace kept at /classic; copy its browser projects into an account.
+- R9 classic workspace kept (now the only workspace, see third round).
 
 ### Second round (Dec 2026)
 - Agent web search and page reading while planning and building (`web.py`): Tavily key, or the customer's Anthropic/OpenAI connection, or the owner's built-in one. Private addresses blocked. OpenAI, Anthropic-direct and Tavily paths are checked only with stand-in replies.
@@ -21,9 +21,17 @@
 - `finish` has `notes`, so caveats no longer mark a working build as unfinished.
 - VPS installer (`install.sh`, `deploy/`): Docker Compose with MongoDB, API and Caddy. Rehearsed without Docker; container images have never been built.
 
+### Third round (Dec 2026): Classic is the only workspace
+- `/` is Classic; `/classic` redirects. The separate studio home is gone; job, settings, owner and replay pages open inside Classic.
+- Autopilot is the default mode: no plan approval. Code, Ask and Plan still run in the tab.
+- Long jobs: 4 h / 20M token defaults (owner page), hour-long commands (`run_long`), waits out provider outages, condenses memory, backs up along the way, tries a new approach before asking.
+- Copy a job's files back to the browser workspace; start a job from workspace files.
+- Checked: one 26-step, 8-minute, 1.2M-token job across a server restart; a command of over 5 minutes. A multi-hour job has NOT been run.
+- `tests/conftest.py` shares one event loop because the database client binds to one. `backend/tests/backend_test.py` has owner checks that assume a single admin; they fail now that the real owner exists.
+
 ## Remaining
 **P0:** Freestyle key and first live cloud build and publish; owner's terms and privacy policy before open sign-up.
-**P1:** first real VPS install; automatic backups on the VPS; published-app cost in the estimate; document creation inside the new studio (today in /classic).
+**P1:** first real VPS install; automatic backups on the VPS; published-app cost in the estimate.
 **P2 (plan Phase 2 and 3):** custom domains, paid plans and credits, image and voice generation, two-way GitHub sync, ready-made connections, teams, parallel agents, scheduled tasks, mobile builds, model scoreboard.
 
 ## Next tasks
