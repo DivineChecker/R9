@@ -3,7 +3,8 @@ import { CONNECTION_STORE, getSaved, LEGACY_SESSION_KEY, SESSION_KEY } from '../
 import type { Connection } from './types'
 
 const DEFAULT_ENDPOINT = 'https://api.rev9.top/v1/messages'
-export const HAS_REV9_ROUTE = !!import.meta.env?.DEV || import.meta.env?.MODE === 'hosted'
+export const HAS_REV9_ROUTE = !!import.meta.env?.DEV || import.meta.env?.MODE === 'hosted' ||
+  (typeof document !== 'undefined' && document.querySelector('meta[name="rev9-vps"]')?.getAttribute?.('content') === '1')
 export const DEFAULT_MODEL = 'claude-sonnet-4-6'
 const BUILTIN_KEY = (import.meta.env?.VITE_ANTHROPIC_API_KEY ?? '').trim()
 

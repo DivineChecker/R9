@@ -12,7 +12,7 @@ import { compactContext } from '../agent/context'
 import { reloadConnection, takeReload, watchReload } from '../agent/recovery'
 import type { CodePause } from '../store/types'
 import { runAgent } from '../agent/loop'
-import { createWebSession, emptyWebSettings, newWebTaskAccess, publicSourceURL, webPreference } from '../agent/web'
+import { createWebSession, emptyWebSettings, newWebTaskAccess, publicSourceURL, webModelPreference, webPreference, type WebSettings } from '../agent/web'
 import { WebAccessSettings } from './WebSettings'
 import { artifactSession } from '../artifacts/session'
 import { safeSources, type Artifact } from '../artifacts/spec'
@@ -88,7 +88,11 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
   const connection = manager.active
   const [settings, setSettings] = useState(false)
   const [webOpen, setWebOpen] = useState(false)
-  const [webSettings, setWebSettings] = useState(() => ({ ...emptyWebSettings, autoSearch: getSaved<boolean>(webPreference, false) === true }))
+  const [webSettings, setWebSettings] = useState<WebSettings>(() => {
+    const saved = getSaved<Pick<WebSettings, 'target' | 'autoSearch'> | null>(webModelPreference, null)
+    return { ...emptyWebSettings, target: saved?.target,
+      autoSearch: saved?.target ? saved.autoSearch === true : getSaved<boolean>(webPreference, false) === true }
+  })
   const webTask = useRef<{ id: string; access: ReturnType<typeof newWebTaskAccess> } | null>(null)
   const [picker, setPicker] = useState<'all' | 'enabled' | null>(null)
   const [managedId, setManagedId] = useState('')
@@ -388,7 +392,7 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
       })
       if (webTask.current?.id !== streamId) webTask.current = { id: streamId, access: newWebTaskAccess() }
       const web = createWebSession({
-        task: text, settings: webSettings, keys, signal: controller.signal, access: webTask.current.access,
+        task: text, settings: webSettings, profiles: manager.directory.profiles, keys, signal: controller.signal, access: webTask.current.access,
         approve: isAuto ? agentApproval(queuedApproval, 'Main agent') : queuedApproval,
         onSource: source => useWorkspace.setState(state => ({
           chat: state.chat.map(item => item.id !== streamId || (item.webSources?.length ?? 0) >= 20 ||
@@ -692,10 +696,11 @@ export function App({ useServerJob }: { useServerJob?: typeof useAutopilotJob } 
           </div>
         </form>
       </Modal>}
-      {webOpen && <WebAccessSettings settings={webSettings} close={() => setWebOpen(false)} save={next => {
+      {webOpen && <WebAccessSettings profiles={manager.directory.profiles} settings={webSettings} close={() => setWebOpen(false)} save={next => {
         webTask.current = null
         setWebSettings(next)
-        if (!setSaved(webPreference, next.autoSearch)) notify('Web settings are available in this tab only.')
+        const saved = setSaved(webModelPreference, next.target ? { target: next.target, autoSearch: next.autoSearch } : null)
+        if (!saved || !setSaved(webPreference, !next.target && next.autoSearch)) notify('Web settings are available in this tab only.')
       }} />}
       {picker === 'all' && <ModelPicker connection={managed} prefs={managed.prefs}
         change={(prefs, activate) => manager.change(managed.id, prefs, activate)} refreshing={!!status?.loading}

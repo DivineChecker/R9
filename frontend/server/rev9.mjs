@@ -2,6 +2,7 @@ import { authHeaders, providers } from './providers.mjs'
 
 const maxBody = 4 * 1024 * 1024
 export function isProviderPath(path) {
+  if (/^\/api\/(openai|xai)\/responses$/.test(path)) return true
   return /^\/api\/[a-z0-9]+\/(models|messages|chat\/completions)$/.test(path)
 }
 function jsonError(status, message) {

@@ -93,7 +93,9 @@ const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, 
       })
       const response = webRoute(url.pathname) || internal
         ? await relayWeb(request, {
-          client: relayClient(request, process.env.REV9_WEB_RELAY_TOKEN), readPage: readPublicPage,
+          client: !internal && vps && user?.isOwner && !process.env.REV9_WEB_RELAY_TOKEN
+            ? 'vps-owner' : relayClient(request, process.env.REV9_WEB_RELAY_TOKEN),
+          readPage: readPublicPage,
           internal,
         })
         : await relayRev9(request)
